@@ -36,7 +36,7 @@ struct serializer<TestType2> {
 };
 } // namespace sculk::reflection::jsonc
 
-enum class TestEnum { AAA = 0, BBB = 1, CCC = 2, DDD = 3 };
+enum class TestEnum : std::uint8_t { XButton1 = 0x05, XButton2 = 0x06, AAA = 0x07, BBB = 0x08, CCC = 0x09, DDD = 0x0E };
 
 enum class TestEnumFlag { AAA = 0, BBB = 1 << 0, CCC = 1 << 1, DDD = 1 << 2, EEE = BBB | DDD };
 
@@ -46,6 +46,11 @@ struct Test26 {
 
 struct Test27 {
     void call() { std::println("auto save"); }
+};
+
+enum class MacroButton : std::uint8_t {
+    XButton1 = 0x05,
+    XButton2 = 0x06,
 };
 
 struct Config {
@@ -86,6 +91,7 @@ struct Config {
     sculk::reflection::dispatcher<std::string, Test26>    test_26{};
     sculk::reflection::dispatcher<int, Test27>            test_27{};
     long double                                           test_28{78901234567890.12335687654L};
+    MacroButton                                           macro_button{MacroButton::XButton2};
 };
 
 void test_jsonc() {

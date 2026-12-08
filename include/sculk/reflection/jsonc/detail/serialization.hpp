@@ -227,8 +227,7 @@ constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& op
 template <reflection::concepts::is_enum T, concepts::is_key_formatter F, bool O, bool A>
 constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&&, priority_tag<5>) {
     if (options.enum_cast_prefer_string) {
-        if (auto name = magic_enum::enum_name(t); !name.empty()) { return name; }
-        if (auto flag = magic_enum::enum_flags_name(t); !flag.empty()) { return flag; }
+        if (auto name = string_utils::enum_to_str<T>(t); name) { return *name; }
     }
     return std::to_underlying(t);
 }

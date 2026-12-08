@@ -8,8 +8,7 @@
 #pragma once
 #include "sculk/reflection/detail/concepts.hpp"
 #include "sculk/reflection/jsonc/detail/type_traits.hpp"
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
+#include "sculk/reflection/utils/string_utils.hpp"
 
 namespace sculk::reflection::jsonc {
 
@@ -92,8 +91,7 @@ constexpr std::string type_to_string(const T& t) {
     } else if constexpr (traits::is_string_serializable_v<T>) {
         return jsonc::serializer<T>::to_string(t);
     } else {
-        if (auto name = magic_enum::enum_name(t); !name.empty()) { return std::string(name); }
-        if (auto flag = magic_enum::enum_flags_name(t); !flag.empty()) { return std::string(flag); }
+        if (auto name = string_utils::enum_to_str<T, true>(t)) { return *name; }
         return std::to_string(std::to_underlying(t));
     }
 }
@@ -106,15 +104,7 @@ constexpr std::optional<T> string_to_type(std::string_view sv, bool enum_case_se
     } else if constexpr (traits::is_string_serializable_v<T>) {
         return jsonc::serializer<RT>::from_string(sv);
     } else {
-        if (auto val = enum_case_sensitive ? magic_enum::enum_cast<RT>(sv) : magic_enum::enum_cast<RT>(sv, magic_enum::case_insensitive)) {
-            return val;
-        }
-        if (auto val =
-                enum_case_sensitive ? magic_enum::enum_flags_cast<RT>(sv) : magic_enum::enum_flags_cast<RT>(sv, magic_enum::case_insensitive)) {
-            return val;
-        }
-        if (auto num = string_utils::str_to_num<std::underlying_type_t<RT>>(sv)) { return static_cast<RT>(*num); }
-        return std::nullopt;
+        return string_utils::str_to_enum<RT, true>(sv, enum_case_sensitive);
     }
 }
 

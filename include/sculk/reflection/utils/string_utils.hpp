@@ -58,8 +58,10 @@ template <reflection::concepts::is_enum T, bool _IntCast = false>
 constexpr std::optional<T> str_to_enum(std::string_view sv, bool case_sensitive = false) {
     using RT = std::remove_cvref_t<T>;
     if (auto val = case_sensitive ? magic_enum::enum_cast<RT>(sv) : magic_enum::enum_cast<RT>(sv, magic_enum::case_insensitive)) { return val; }
-    if (auto val = case_sensitive ? magic_enum::enum_flags_cast<RT>(sv) : magic_enum::enum_flags_cast<RT>(sv, magic_enum::case_insensitive)) {
-        return val;
+    if constexpr (magic_enum::detail::subtype_v<RT> == magic_enum::detail::enum_subtype::flags) {
+        if (auto val = case_sensitive ? magic_enum::enum_flags_cast<RT>(sv) : magic_enum::enum_flags_cast<RT>(sv, magic_enum::case_insensitive)) {
+            return val;
+        }
     }
     if constexpr (_IntCast) {
         if (auto num = str_to_num<std::underlying_type_t<T>>(sv)) { return static_cast<RT>(*num); }
@@ -70,7 +72,9 @@ constexpr std::optional<T> str_to_enum(std::string_view sv, bool case_sensitive 
 template <reflection::concepts::is_enum T, bool _IntCast = false>
 constexpr std::optional<std::string> enum_to_str(T val) {
     if (auto name = magic_enum::enum_name(val); !name.empty()) { return std::string(name); }
-    if (auto flag = magic_enum::enum_flags_name(val); !flag.empty()) { return std::string(flag); }
+    if constexpr (magic_enum::detail::subtype_v<std::remove_cvref_t<T>> == magic_enum::detail::enum_subtype::flags) {
+        if (auto flag = magic_enum::enum_flags_name(val); !flag.empty()) { return std::string(flag); }
+    }
     if constexpr (_IntCast) {
         return std::to_string(std::to_underlying(val));
     } else {
