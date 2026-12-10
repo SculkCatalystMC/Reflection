@@ -150,11 +150,15 @@ field fails; sequence and map values are committed only after successful convers
 
 ## 🧪 Build
 
+Tests are disabled by default; enable them explicitly when running the test suite:
+
 ```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFLECTION_BUILD_TESTS=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+Existing build directories retain cached options; set `REFLECTION_BUILD_TESTS=OFF` to disable tests there.
 
 `cmake --install build --prefix <prefix>` installs the headers, their pinned dependencies and CMake package. Use
 `find_package(reflection CONFIG REQUIRED)` and link `reflection::reflection`.

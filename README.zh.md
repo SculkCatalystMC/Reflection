@@ -148,11 +148,15 @@ CMake 目标会提供该定义。本库不捕获分配异常或用户回调异�
 
 ## 🧪 构建
 
+默认不构建测试；运行测试时需显式启用：
+
 ```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFLECTION_BUILD_TESTS=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+已有构建目录会保留缓存选项；在其中设置 `REFLECTION_BUILD_TESTS=OFF` 可关闭测试。
 
 `cmake --install build --prefix <prefix>` 会安装头文件、固定版本的依赖及 CMake 包。
 消费工程可使用 `find_package(reflection CONFIG REQUIRED)` 并链接 `reflection::reflection`。
