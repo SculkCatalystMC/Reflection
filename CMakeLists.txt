@@ -60,28 +60,13 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/SculkCatalystMC/libjsonc.git
     GIT_TAG 3b6553f433b0bde414bf77d156fd59be8d9cf5b0
 )
-FetchContent_Declare(
-    boost_pfr
-    GIT_REPOSITORY https://github.com/boostorg/pfr.git
-    GIT_TAG 2.2.0
-)
-FetchContent_MakeAvailable(libjsonc boost_pfr)
+FetchContent_MakeAvailable(libjsonc)
 
 if(NOT JSONC_MAX_PARSE_DEPTH STREQUAL "")
     target_compile_definitions(reflection INTERFACE "$<INSTALL_INTERFACE:JSONC_MAX_PARSE_DEPTH=${JSONC_MAX_PARSE_DEPTH}>")
 endif()
 
-if(TARGET boost_pfr)
-    target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:boost_pfr>)
-elseif(TARGET Boost::pfr)
-    target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:Boost::pfr>)
-endif()
-
 target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:libjsonc::libjsonc>)
-
-if(NOT TARGET boost_pfr AND NOT TARGET Boost::pfr)
-    message(FATAL_ERROR "boost_pfr fetch failed or target is unavailable.")
-endif()
 
 if(NOT TARGET libjsonc::libjsonc AND NOT TARGET libjsonc)
     message(FATAL_ERROR "libjsonc fetch failed or target is unavailable.")
@@ -128,9 +113,7 @@ install(DIRECTORY include/
 install(DIRECTORY "${libjsonc_SOURCE_DIR}/include/sculk/jsonc"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps/sculk"
 )
-install(DIRECTORY "${boost_pfr_SOURCE_DIR}/include/boost"
-    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps"
-)
+
 if(JSONC_USE_TSL_ORDERED_MAP)
     target_compile_definitions(reflection INTERFACE $<INSTALL_INTERFACE:JSONC_USE_TSL_ORDERED_MAP>)
     install(DIRECTORY "${tsl_ordered_map_SOURCE_DIR}/include/tsl"
@@ -139,7 +122,6 @@ if(JSONC_USE_TSL_ORDERED_MAP)
 endif()
 
 install(FILES "${libjsonc_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME libjsonc.txt)
-install(FILES "${boost_pfr_SOURCE_DIR}/LICENSE_1_0.txt" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME boost-pfr.txt)
 
 if(JSONC_USE_TSL_ORDERED_MAP)
     install(FILES "${tsl_ordered_map_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME tsl-ordered-map.txt)

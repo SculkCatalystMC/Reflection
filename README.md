@@ -39,9 +39,13 @@ It is designed for config-centric workflows where a C++ struct is the single sou
 The repository currently uses:
 
 - `libjsonc` 2.0.0 development commit `3b6553f433b0bde414bf77d156fd59be8d9cf5b0`
-- `boost_pfr` 2.2.0
 
 In CMake integration, dependencies are pulled with `FetchContent`.
+
+Aggregate field reflection requires MSVC, Clang, or GCC and supports up to 100 fields. It is intended for simple
+aggregates without base classes, C arrays, reference fields, bit-fields, or unions. Field name extraction requires a
+type with external linkage; local or anonymous-namespace types are not portable. Unsupported aggregates may fail to
+compile. Ordinary aggregate fields require no registration.
 
 ## 🚀 Quick Start
 

@@ -139,6 +139,30 @@ struct PatchSettings {
     std::vector<int>   values{1, 2};
     std::optional<int> optional{7};
 };
+struct EmptyAggregate {};
+struct NonDefaultField {
+    explicit NonDefaultField(int value) : value(value) {}
+    int value;
+};
+struct RequiredFields {
+    NonDefaultField first;
+    int             second;
+};
+#define REFLECTION_TEST_TEN_FIELDS(N)                                                                                                                \
+    int f##N##0 {}, f##N##1 {}, f##N##2 {}, f##N##3 {}, f##N##4 {}, f##N##5 {}, f##N##6 {}, f##N##7 {}, f##N##8 {}, f##N##9 {};
+struct HundredFields {
+    REFLECTION_TEST_TEN_FIELDS(0)
+    REFLECTION_TEST_TEN_FIELDS(1)
+    REFLECTION_TEST_TEN_FIELDS(2)
+    REFLECTION_TEST_TEN_FIELDS(3)
+    REFLECTION_TEST_TEN_FIELDS(4)
+    REFLECTION_TEST_TEN_FIELDS(5)
+    REFLECTION_TEST_TEN_FIELDS(6)
+    REFLECTION_TEST_TEN_FIELDS(7)
+    REFLECTION_TEST_TEN_FIELDS(8)
+    REFLECTION_TEST_TEN_FIELDS(9)
+};
+#undef REFLECTION_TEST_TEN_FIELDS
 
 static_assert(!noexcept(std::declval<r::fixed_string<4>>().operator std::string()));
 static_assert(noexcept(std::declval<r::fixed_string<4>>().view()));
@@ -330,6 +354,36 @@ void utility_tests() {
     CHECK(value.get_comments().size() == 1 && value.get_comments().front() == "second");
 }
 
+void aggregate_tests() {
+    EmptyAggregate empty;
+    std::size_t    count = 0;
+    r::pfr::for_each_field_with_name(empty, [&](auto, auto&) { ++count; });
+    CHECK(count == 0);
+    auto encoded_empty = j::serialize(empty);
+    CHECK(encoded_empty && encoded_empty->is_object());
+    if (encoded_empty) { CHECK(j::deserialize(empty, *encoded_empty)); }
+
+    RequiredFields required{NonDefaultField{4}, 5};
+    std::string    names;
+    r::pfr::for_each_field_with_name(required, [&](std::string_view name, auto&, auto) { names += name; });
+    CHECK(names == "firstsecond");
+
+    const Two constant{3, 4};
+    int       sum = 0;
+    r::pfr::for_each_field_with_name(constant, [&](std::string_view, const auto& field) { sum += field; });
+    CHECK(sum == 7);
+
+    HundredFields hundred;
+    count = 0;
+    r::pfr::for_each_field_with_name(hundred, [&](std::string_view name, int& field, std::size_t index) {
+        CHECK(name == std::format("f{:02}", index));
+        field = static_cast<int>(index);
+        ++count;
+    });
+    CHECK(count == 100);
+    CHECK(hundred.f00 == 0 && hundred.f99 == 99);
+}
+
 void enum_tests() {
     using namespace r::string_utils;
     CHECK(str_to_enum<Choice>("SECOND") == Choice::second);
@@ -510,6 +564,7 @@ int test_jsonc() {
     merge_integration<false, false>();
     errors();
     utility_tests();
+    aggregate_tests();
     enum_tests();
     files();
     return failures ? 1 : 0;
