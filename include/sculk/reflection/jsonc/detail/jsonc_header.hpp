@@ -6,15 +6,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #pragma once
-#ifndef JSONC_NO_EXCEPTION
-#define JSONC_NO_EXCEPTION
+#ifndef JSONC_USE_EXPECTED
+#error "Reflection requires libjsonc to be configured with JSONC_USE_EXPECTED"
 #endif
-#ifdef JSONC_USE_EXPECTED
-#undef JSONC_USE_EXPECTED
+#ifdef JSONC_EXPECTED_NO_DETAIL_INFO
+#error "Reflection requires detailed libjsonc errors"
 #endif
 #include <sculk/jsonc/jsonc.hpp>
 
 namespace sculk::reflection::jsonc::detail {
 template <bool O, bool A>
-using basic_jsonc = ::sculk::jsonc::abi_v2_0_0::detail::basic_jsonc<O, A>;
+using basic_jsonc = ::sculk::jsonc::detail::basic_jsonc<O, A>;
 }

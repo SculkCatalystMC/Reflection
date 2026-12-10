@@ -30,7 +30,8 @@ constexpr bool always_false_v = false;
 
 template <typename T>
 constexpr bool is_renamed_v = requires {
-    { std::declval<const T>().view() } -> std::convertible_to<std::string_view>;
+    // Both static and instance view() implementations are supported.
+    { std::declval<const T>().view() } -> std::convertible_to<std::string_view>; // NOLINT(readability-static-accessed-through-instance)
     typename std::remove_cvref_t<T>::value_type;
 };
 
@@ -170,7 +171,8 @@ constexpr bool is_high_precision_serializable_v = requires(const T& t, std::stri
 };
 
 template <typename T>
-constexpr bool is_string_convertible_v = std::is_nothrow_constructible_v<std::string, T> || std::is_nothrow_convertible_v<std::string, T>;
+constexpr bool is_string_convertible_v =
+    std::is_constructible_v<std::string, const T&> && std::is_assignable_v<T&, std::string> && !std::same_as<T, std::string_view>;
 
 template <typename T, bool O, bool A>
 constexpr bool is_boolean_type_v = is_boolean_serializable_v<T> && !is_signed_serializable_v<T> && !is_unsigned_serializable_v<T>

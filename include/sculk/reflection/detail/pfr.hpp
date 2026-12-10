@@ -6,6 +6,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #pragma once
+// Boost.PFR 2.2 selects MSVC signature parsing for clang-cl, which uses Clang's spelling.
+#if defined(__clang__) && defined(_MSC_VER)
+#ifndef BOOST_PFR_FUNCTION_SIGNATURE
+#define BOOST_PFR_FUNCTION_SIGNATURE __PRETTY_FUNCTION__
+#endif
+#ifndef BOOST_PFR_CORE_NAME_PARSING
+#define BOOST_PFR_CORE_NAME_PARSING (sizeof("auto boost::pfr::detail::name_of_field_impl() [MsvcWorkaround = ") - 1, sizeof("}]") - 1, backward("."))
+#endif
+#endif
 #include <boost/pfr.hpp>
 
 namespace sculk::reflection::pfr {

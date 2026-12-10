@@ -23,24 +23,25 @@ template <
     typename T,
     concepts::is_key_formatter          F,
     concepts::is_optional_error_handler E = std::nullptr_t>
-std::expected<void, std::string>
+[[nodiscard]] std::expected<void, std::string>
 load_file(T& t, const std::filesystem::path& path, F&& key_formatter, const options& options = {}, E&& error_handler = nullptr) {
     detail::basic_jsonc<IsOrdered, AllowComments> data{};
 
     std::expected<void, std::string> result{};
 
-    std::optional<std::string> content = file_utils::read_file(path);
-    if (content) {
-        if (auto value = detail::basic_jsonc<IsOrdered, AllowComments>::parse(
-                *content,
+    auto content = file_utils::read_file(path);
+    if (!content) { return std::unexpected(content.error()); }
+    if (*content) {
+        if (auto value = detail::basic_jsonc<IsOrdered, AllowComments>::parse_full(
+                **content,
                 options.allow_trailing_comma,
                 options.ignore_comments,
                 options.float_keep_precision
             )) {
-            data   = *value;
-            result = deserialize<IsOrdered, AllowComments>(t, data, std::forward<F>(key_formatter), options);
+            data   = std::move(*value);
+            result = deserialize<IsOrdered, AllowComments>(t, data, key_formatter, options);
         } else {
-            result = std::unexpected("invalid file format");
+            result = std::unexpected(value.error().message());
         }
     } else {
         result = std::unexpected("file not found");
@@ -49,56 +50,68 @@ load_file(T& t, const std::filesystem::path& path, F&& key_formatter, const opti
 
     if (options.rewrite_condition == options::policy::always_rewrite || (options.rewrite_condition == options::policy::rewrite_on_error && !result)
         || options.rewrite_condition == options::policy::rewrite_on_format) {
-        detail::basic_jsonc<IsOrdered, AllowComments> res = serialize<IsOrdered, AllowComments>(t, std::forward<F>(key_formatter), options);
+        auto res = serialize<IsOrdered, AllowComments>(t, key_formatter, options);
+        if (!res) { return std::unexpected(res.error()); }
         if constexpr (AllowComments) {
             if (options.keep_extra_comments && !data.is_null() && !options.ignore_comments) {
                 data.move_comments_to_before();
-                res.merge_comments(data);
+                res->merge_comments(data);
             }
         }
 
         if constexpr (concepts::is_error_handler<E>) {
-            if (content && !content->empty() && !result) { std::invoke(error_handler, *content); }
+            if (*content && !(**content).empty() && !result) { std::invoke(error_handler, **content); }
         }
 
-        auto file = res.dump(options.indent, options.ensure_ascii, options.ignore_comments, options.multi_line_comments_format);
-        if (options.rewrite_condition == options::policy::rewrite_on_format && content) {
-            if (file != *content) { file_utils::write_file(path, file); }
-        } else {
-            file_utils::write_file(path, file);
+        auto file = res->dump(options.indent, options.ensure_ascii, options.ignore_comments, options.multi_line_comments_format);
+        if (!file) { return std::unexpected(file.error().message()); }
+        if (options.rewrite_condition != options::policy::rewrite_on_format || !*content || *file != **content) {
+            auto written = file_utils::write_file(path, *file);
+            if (!written) { return std::unexpected(written.error()); }
         }
-        if (!content) { result = {}; }
+        if (!*content) { result = {}; }
     }
 
     return result;
 }
 
 template <bool IsOrdered = true, bool AllowComments = true, typename T, concepts::is_optional_error_handler E = std::nullptr_t>
-std::expected<void, std::string> load_file(T& t, const std::filesystem::path& path, const options& options = {}, E&& error_handler = nullptr) {
+[[nodiscard]] std::expected<void, std::string>
+load_file(T& t, const std::filesystem::path& path, const options& options = {}, E&& error_handler = nullptr) {
     return load_file<IsOrdered, AllowComments>(t, path, builtin_key_formatter::default_key_formatter, options, std::forward<E>(error_handler));
 }
 
 template <bool IsOrdered = true, bool AllowComments = true, typename T, concepts::is_key_formatter F>
-bool save_file(const T& t, const std::filesystem::path& path, F&& key_formatter, const options& options = {}) {
-    detail::basic_jsonc<IsOrdered, AllowComments> res = serialize<IsOrdered, AllowComments>(t, std::forward<F>(key_formatter), options);
-    if (options.keep_extra_comments && !options.ignore_comments) {
-        if (auto content = file_utils::read_file(path)) {
-            if (auto data = detail::basic_jsonc<IsOrdered, AllowComments>::parse(
-                    *content,
-                    options.allow_trailing_comma,
-                    options.ignore_comments,
-                    options.float_keep_precision
-                )) {
-                data->move_comments_to_before();
-                res.merge_comments(*data);
-            };
+[[nodiscard]] std::expected<void, std::string>
+save_file(const T& t, const std::filesystem::path& path, F&& key_formatter, const options& options = {}) {
+    auto res = serialize<IsOrdered, AllowComments>(t, key_formatter, options);
+    if (!res) { return std::unexpected(res.error()); }
+    if constexpr (AllowComments) {
+        if (options.keep_extra_comments && !options.ignore_comments) {
+            auto content = file_utils::read_file(path);
+            if (!content) { return std::unexpected(content.error()); }
+            if (*content) {
+                if (auto data = detail::basic_jsonc<IsOrdered, AllowComments>::parse_full(
+                        **content,
+                        options.allow_trailing_comma,
+                        options.ignore_comments,
+                        options.float_keep_precision
+                    )) {
+                    data->move_comments_to_before();
+                    res->merge_comments(*data);
+                } else {
+                    return std::unexpected(data.error().message());
+                }
+            }
         }
     }
-    return file_utils::write_file(path, res.dump(options.indent, options.ensure_ascii, options.ignore_comments, options.multi_line_comments_format));
+    auto file = res->dump(options.indent, options.ensure_ascii, options.ignore_comments, options.multi_line_comments_format);
+    if (!file) { return std::unexpected(file.error().message()); }
+    return file_utils::write_file(path, *file);
 }
 
 template <bool IsOrdered = true, bool AllowComments = true, typename T>
-bool save_file(const T& t, const std::filesystem::path& path, const options& options = {}) {
+[[nodiscard]] std::expected<void, std::string> save_file(const T& t, const std::filesystem::path& path, const options& options = {}) {
     return save_file<IsOrdered, AllowComments>(t, path, builtin_key_formatter::default_key_formatter, options);
 }
 

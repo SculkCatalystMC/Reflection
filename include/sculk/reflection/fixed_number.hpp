@@ -13,6 +13,8 @@
 
 namespace sculk::reflection {
 
+// Implicit conversions allow numeric non-type template arguments.
+// NOLINTBEGIN(google-explicit-constructor)
 template <typename T>
     requires std::is_arithmetic_v<T>
 struct fixed_number {
@@ -33,10 +35,11 @@ struct fixed_number {
     [[nodiscard]] constexpr T*       operator->() noexcept { return &storage_; }
     [[nodiscard]] constexpr T const* operator->() const noexcept { return &storage_; }
 
-    friend std::ostream& operator<<(std::ostream& os, const fixed_number& num) noexcept { return os << num.storage_; }
+    friend std::ostream& operator<<(std::ostream& os, const fixed_number& num) { return os << num.storage_; }
 
     T storage_;
 };
+// NOLINTEND(google-explicit-constructor)
 
 } // namespace sculk::reflection
 

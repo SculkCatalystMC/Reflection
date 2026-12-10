@@ -12,6 +12,8 @@
 
 namespace sculk::reflection {
 
+// Wrapper conversions intentionally preserve the underlying value's implicit conversions.
+// NOLINTBEGIN(google-explicit-constructor)
 template <typename T, fixed_string... Comments>
 class annotated {
 public:
@@ -20,11 +22,11 @@ public:
     [[nodiscard]] constexpr annotated() = default;
 
     template <typename U>
-        requires(std::convertible_to<T, U>)
+        requires(std::convertible_to<U, T>)
     [[nodiscard]] constexpr annotated(U&& value) : storage_(static_cast<T>(std::forward<U>(value))) {}
 
     template <typename U>
-        requires(!std::convertible_to<T, U> && std::is_nothrow_constructible_v<T, U>)
+        requires(!std::convertible_to<U, T> && std::is_constructible_v<T, U>)
     [[nodiscard]] constexpr annotated(U&& value) : storage_(std::forward<U>(value)) {}
 
     template <size_t N>
@@ -63,7 +65,7 @@ public:
 
     template <typename U>
         requires(std::convertible_to<T, U> && !std::is_same_v<T, U>)
-    [[nodiscard]] constexpr operator U() const noexcept {
+    [[nodiscard]] constexpr operator U() const noexcept(noexcept(static_cast<U>(storage_))) {
         return static_cast<U>(storage_);
     }
 
@@ -79,7 +81,7 @@ public:
         return storage_;
     }
 
-    [[nodiscard]] constexpr bool has_comments() const noexcept { return comments_.size() > 0; }
+    [[nodiscard]] constexpr bool has_comments() const noexcept { return !comments_.empty(); }
 
     [[nodiscard]] constexpr std::vector<std::string>&       get_comments() noexcept { return comments_; }
     [[nodiscard]] constexpr const std::vector<std::string>& get_comments() const noexcept { return comments_; }
@@ -93,7 +95,7 @@ public:
     }
 
     constexpr void remove_comment(size_t index) {
-        if (index < comments_.size()) { comments_.erase(comments_.begin() + index); }
+        if (index < comments_.size()) { comments_.erase(comments_.begin() + static_cast<std::vector<std::string>::difference_type>(index)); }
     }
 
     constexpr void clear_comments() { comments_.clear(); }
@@ -104,6 +106,7 @@ private:
     T                        storage_;
     std::vector<std::string> comments_{Comments.str()...};
 };
+// NOLINTEND(google-explicit-constructor)
 
 } // namespace sculk::reflection
 

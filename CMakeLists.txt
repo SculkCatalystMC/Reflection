@@ -3,8 +3,9 @@ cmake_minimum_required(VERSION 3.20)
 project(Reflection VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
-option(REFLECTION_BUILD_TESTS "Build test executable" OFF)
+option(REFLECTION_BUILD_TESTS "Build test executable" ON)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,9 +25,11 @@ target_include_directories(reflection
     INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps>
 )
 
 target_compile_features(reflection INTERFACE cxx_std_23)
+target_compile_definitions(reflection INTERFACE $<INSTALL_INTERFACE:JSONC_USE_EXPECTED>)
 
 if(WIN32)
     target_compile_definitions(reflection INTERFACE NOMINMAX UNICODE)
@@ -45,12 +48,17 @@ endif()
 include(FetchContent)
 
 # Disable JSONC C API in this project; only C++ API is needed.
-set(JSONC_BUILD_C_API OFF CACHE BOOL "Disable JSONC C API" FORCE)
-set(JSONC_NO_EXCEPTION ON CACHE BOOL "Disable JSONC exceptions" FORCE)
+set(JSONC_BUILD_C_API OFF CACHE BOOL "Build the JSONC C API")
+
+if(DEFINED JSONC_USE_EXPECTED AND NOT JSONC_USE_EXPECTED)
+    message(FATAL_ERROR "Reflection requires JSONC_USE_EXPECTED=ON")
+endif()
+
+set(JSONC_USE_EXPECTED ON CACHE BOOL "Use explicit JSONC errors")
 FetchContent_Declare(
-    jsonc
-    GIT_REPOSITORY https://github.com/SculkCatalystMC/JSONC.git
-    GIT_TAG main
+    libjsonc
+    GIT_REPOSITORY https://github.com/SculkCatalystMC/libjsonc.git
+    GIT_TAG 3b6553f433b0bde414bf77d156fd59be8d9cf5b0
 )
 FetchContent_Declare(
     boost_pfr
@@ -62,7 +70,11 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/Neargye/magic_enum.git
     GIT_TAG v0.9.7
 )
-FetchContent_MakeAvailable(jsonc boost_pfr magic_enum)
+FetchContent_MakeAvailable(libjsonc boost_pfr magic_enum)
+
+if(NOT JSONC_MAX_PARSE_DEPTH STREQUAL "")
+    target_compile_definitions(reflection INTERFACE "$<INSTALL_INTERFACE:JSONC_MAX_PARSE_DEPTH=${JSONC_MAX_PARSE_DEPTH}>")
+endif()
 
 if(TARGET magic_enum::magic_enum)
     target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:magic_enum::magic_enum>)
@@ -74,11 +86,7 @@ elseif(TARGET Boost::pfr)
     target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:Boost::pfr>)
 endif()
 
-if(TARGET jsonc::jsonc)
-    target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:jsonc::jsonc>)
-elseif(TARGET jsonc)
-    target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:jsonc>)
-endif()
+target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:libjsonc::libjsonc>)
 
 if(NOT TARGET magic_enum::magic_enum)
     message(FATAL_ERROR "magic_enum fetch failed or target is unavailable.")
@@ -88,34 +96,40 @@ if(NOT TARGET boost_pfr AND NOT TARGET Boost::pfr)
     message(FATAL_ERROR "boost_pfr fetch failed or target is unavailable.")
 endif()
 
-if(NOT TARGET jsonc::jsonc AND NOT TARGET jsonc)
-    message(FATAL_ERROR "jsonc fetch failed or target is unavailable.")
+if(NOT TARGET libjsonc::libjsonc AND NOT TARGET libjsonc)
+    message(FATAL_ERROR "libjsonc fetch failed or target is unavailable.")
 endif()
 
 if(REFLECTION_BUILD_TESTS)
-    add_executable(test
+    enable_testing()
+    add_executable(reflection_tests
         test/main.cpp
         test/test_jsonc.cpp
     )
 
-    target_include_directories(test PRIVATE test)
-    target_link_libraries(test PRIVATE reflection::reflection)
+    target_include_directories(reflection_tests PRIVATE test)
+    target_link_libraries(reflection_tests PRIVATE reflection::reflection)
+    add_test(NAME reflection_tests COMMAND reflection_tests)
+    set_tests_properties(reflection_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
     if(MSVC)
-        target_compile_options(test PRIVATE /EHsc)
+        target_compile_options(reflection_tests PRIVATE /EHsc)
+
+        if(CMAKE_CXX_CLANG_TIDY)
+            # clang-tidy does not reliably inherit clang-cl's exception mode from the compile command.
+            set_property(TARGET reflection_tests APPEND PROPERTY CXX_CLANG_TIDY
+                "--extra-arg=/EHsc"
+            )
+        endif()
+    elseif(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(reflection_tests PRIVATE -Wa,-mbig-obj)
     endif()
 
     if(MSVC)
-        target_compile_options(test PRIVATE $<$<CONFIG:Release>:/O2>)
+        target_compile_options(reflection_tests PRIVATE $<$<CONFIG:Release>:/O2>)
     else()
-        target_compile_options(test PRIVATE $<$<CONFIG:Release>:-O3>)
+        target_compile_options(reflection_tests PRIVATE $<$<CONFIG:Release>:-O3>)
     endif()
-
-    add_custom_command(TARGET test POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<IF:$<BOOL:${CMAKE_RUNTIME_OUTPUT_DIRECTORY}>,${CMAKE_RUNTIME_OUTPUT_DIRECTORY},${CMAKE_CURRENT_BINARY_DIR}>/../bin"
-        COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:test>" "$<IF:$<BOOL:${CMAKE_RUNTIME_OUTPUT_DIRECTORY}>,${CMAKE_RUNTIME_OUTPUT_DIRECTORY},${CMAKE_CURRENT_BINARY_DIR}>/../bin/"
-        COMMENT "Copy test binary to bin directory after build"
-    )
 endif()
 
 install(TARGETS reflection EXPORT reflectionTargets)
@@ -124,8 +138,49 @@ install(DIRECTORY include/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 
+install(DIRECTORY "${libjsonc_SOURCE_DIR}/include/sculk/jsonc"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps/sculk"
+)
+install(DIRECTORY "${boost_pfr_SOURCE_DIR}/include/boost"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps"
+)
+install(DIRECTORY "${magic_enum_SOURCE_DIR}/include/magic_enum"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps"
+)
+
+if(JSONC_USE_TSL_ORDERED_MAP)
+    target_compile_definitions(reflection INTERFACE $<INSTALL_INTERFACE:JSONC_USE_TSL_ORDERED_MAP>)
+    install(DIRECTORY "${tsl_ordered_map_SOURCE_DIR}/include/tsl"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps"
+    )
+endif()
+
+install(FILES "${libjsonc_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME libjsonc.txt)
+install(FILES "${boost_pfr_SOURCE_DIR}/LICENSE_1_0.txt" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME boost-pfr.txt)
+install(FILES "${magic_enum_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME magic-enum.txt)
+
+if(JSONC_USE_TSL_ORDERED_MAP)
+    install(FILES "${tsl_ordered_map_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME tsl-ordered-map.txt)
+endif()
+
 install(EXPORT reflectionTargets
     FILE reflectionTargets.cmake
     NAMESPACE reflection::
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/reflection
+)
+
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/reflectionConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/reflectionConfig.cmake"
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/reflection"
+)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/reflectionConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/reflectionConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/reflectionConfigVersion.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/reflection"
 )

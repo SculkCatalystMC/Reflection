@@ -11,7 +11,9 @@
 
 namespace sculk::reflection {
 
-template <typename T, concepts::is_dispatcher_listener<T> L, bool _CallInit = false>
+// Wrapper conversions intentionally preserve the underlying value's implicit conversions.
+// NOLINTBEGIN(google-explicit-constructor)
+template <typename T, concepts::is_dispatcher_listener<T> L, bool CallInit = false>
 class dispatcher {
 public:
     using storage_type  = T;
@@ -29,7 +31,7 @@ public:
         requires std::constructible_from<T, Args...>
     dispatcher(Args&&... args) : storage_(std::forward<Args>(args)...),
                                  listener_() {
-        if constexpr (_CallInit) { call(); }
+        if constexpr (CallInit) { call(); }
     }
 
     dispatcher& operator=(const T& other) {
@@ -58,11 +60,11 @@ public:
 
     T& storage() noexcept { return storage_; }
 
-    const T& storage() const noexcept { return storage_; }
+    [[nodiscard]] const T& storage() const noexcept { return storage_; }
 
     L& listener() noexcept { return listener_; }
 
-    const L& listener() const noexcept { return listener_; }
+    [[nodiscard]] const L& listener() const noexcept { return listener_; }
 
     friend std::ostream& operator<<(std::ostream& os, const dispatcher& dispatcher) { return os << dispatcher.storage(); }
 
@@ -70,23 +72,24 @@ private:
     T storage_;
     L listener_;
 };
+// NOLINTEND(google-explicit-constructor)
 
 } // namespace sculk::reflection
 
-template <typename T, sculk::reflection::concepts::is_dispatcher_listener<T> L, bool _CallInit>
-struct std::formatter<sculk::reflection::dispatcher<T, L, _CallInit>> : std::formatter<T> {
+template <typename T, sculk::reflection::concepts::is_dispatcher_listener<T> L, bool CallInit>
+struct std::formatter<sculk::reflection::dispatcher<T, L, CallInit>> : std::formatter<T> {
     template <typename FormatContext>
-    auto format(const sculk::reflection::dispatcher<T, L, _CallInit>& dispatcher, FormatContext& ctx) const {
+    auto format(const sculk::reflection::dispatcher<T, L, CallInit>& dispatcher, FormatContext& ctx) const {
         return formatter<T>::format(dispatcher.storage(), ctx);
     }
 };
 
 #if __has_include(<fmt/format.h>)
 #include <fmt/format.h>
-template <typename T, sculk::reflection::concepts::is_dispatcher_listener<T> L, bool _CallInit>
-struct fmt::formatter<sculk::reflection::dispatcher<T, L, _CallInit>> : fmt::formatter<T> {
+template <typename T, sculk::reflection::concepts::is_dispatcher_listener<T> L, bool CallInit>
+struct fmt::formatter<sculk::reflection::dispatcher<T, L, CallInit>> : fmt::formatter<T> {
     template <typename FormatContext>
-    auto format(const sculk::reflection::dispatcher<T, L, _CallInit>& dispatcher, FormatContext& ctx) const {
+    auto format(const sculk::reflection::dispatcher<T, L, CallInit>& dispatcher, FormatContext& ctx) const {
         return formatter<T>::format(dispatcher.storage(), ctx);
     }
 };

@@ -7,4 +7,4 @@
 
 #pragma once
 
-void test_jsonc();
+int test_jsonc();

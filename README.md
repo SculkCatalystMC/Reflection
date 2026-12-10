@@ -38,7 +38,7 @@ It is designed for config-centric workflows where a C++ struct is the single sou
 
 The repository currently uses:
 
-- `JSONC` v1.4.0
+- `libjsonc` 2.0.0 development commit `3b6553f433b0bde414bf77d156fd59be8d9cf5b0`
 - `boost_pfr` 2.2.0
 - `magic_enum` v0.9.7
 
@@ -67,16 +67,18 @@ struct AppConfig {
 int main() {
     AppConfig cfg{};
 
-    sculk::reflection::options opts{};
+    sculk::reflection::jsonc::options opts{};
     opts.indent = 4;
     opts.allow_trailing_comma = true;
     opts.keep_extra_comments = true;
 
     // Read if file exists; generate defaults if missing
-    sculk::reflection::jsonc::load_file(cfg, "./config.jsonc", opts);
+    auto loaded = sculk::reflection::jsonc::load_file(cfg, "./config.jsonc", opts);
+    if (!loaded) { return 1; }
 
     // Explicit save
-    sculk::reflection::jsonc::save_file(cfg, "./config.jsonc", opts);
+    auto saved = sculk::reflection::jsonc::save_file(cfg, "./config.jsonc", opts);
+    if (!saved) { return 1; }
 }
 ```
 
@@ -116,21 +118,46 @@ target_link_libraries(app PRIVATE reflection::reflection)
 
 ## ⚙️ Common Options
 
-Useful fields in `sculk::reflection::options`:
+Useful fields in `sculk::reflection::jsonc::options`:
 
 - `indent`: indentation width
 - `ignore_comments`: ignore comments during parse/dump
 - `allow_trailing_comma`: allow trailing commas
 - `keep_extra_comments`: keep non-schema comments while rewriting
 - `float_keep_precision`: preserve floating-point precision
-- `rewrite_policy`: `always` / `format` / `error` / `never`
+- `rewrite_condition`: `always_rewrite` / `rewrite_on_format` / `rewrite_on_error` / `never_rewrite`
+
+## Errors and file safety
+
+`serialize`, `deserialize`, `load_file`, and `save_file` return `std::expected`; check the result before using it.
+libjsonc is configured with `JSONC_USE_EXPECTED` and detailed errors. Every translation unit exchanging libjsonc
+types must use the same libjsonc configuration, including ordered-map settings. Direct header consumers must define
+`JSONC_USE_EXPECTED` before including libjsonc; the CMake target provides it. Allocation and user callback exceptions
+are not caught by this library. libjsonc itself does not guarantee recovery from allocation failure in expected mode.
+
+File parsing requires the entire input. Missing files and I/O errors are distinct. Saves write a temporary file in
+the same directory and replace the destination only after a successful write; replacement semantics depend on the
+filesystem and do not guarantee crash durability or preservation of file metadata. Replacing a symlink replaces the
+link, not its target. When preserving comments, saving an existing invalid file fails rather than overwriting it.
+
+`serialize` exposes a libjsonc value. Its `merge_patch` applies RFC 7396: null object members delete keys and arrays
+are replaced. Code using the former recursive `merge_patch(value, merge_list)` API should use
+`deep_merge(value, merge_list)` instead; `deep_merge` retains null values.
+
+The default `rewrite_condition` is `always_rewrite`: loading an invalid file can overwrite it with serialized current
+values. Set it to `never_rewrite` to prevent this. Deserializing an aggregate can modify earlier fields before a later
+field fails; sequence and map values are committed only after successful conversion.
 
 ## 🧪 Build
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+ctest --test-dir build --output-on-failure
 ```
+
+`cmake --install build --prefix <prefix>` installs the headers, their pinned dependencies and CMake package. Use
+`find_package(reflection CONFIG REQUIRED)` and link `reflection::reflection`.
 
 ## 📜 License
 

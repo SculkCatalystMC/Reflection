@@ -10,6 +10,8 @@
 
 namespace sculk::reflection {
 
+// Wrapper conversions intentionally preserve the underlying value's implicit conversions.
+// NOLINTBEGIN(google-explicit-constructor)
 template <typename T, fixed_string AliasName>
 class renamed {
 public:
@@ -18,11 +20,11 @@ public:
     [[nodiscard]] constexpr renamed() = default;
 
     template <typename U>
-        requires(std::convertible_to<T, U>)
+        requires(std::convertible_to<U, T>)
     [[nodiscard]] constexpr renamed(U&& value) : storage_(static_cast<T>(std::forward<U>(value))) {}
 
     template <typename U>
-        requires(!std::convertible_to<T, U> && std::is_constructible_v<T, U>)
+        requires(!std::convertible_to<U, T> && std::is_constructible_v<T, U>)
     [[nodiscard]] constexpr renamed(U&& value) : storage_(std::forward<U>(value)) {}
 
     template <size_t N>
@@ -30,7 +32,7 @@ public:
     [[nodiscard]] constexpr renamed(const char (&str)[N]) : storage_(std::string(str)) {}
 
     template <typename U>
-        requires std::is_nothrow_constructible_v<T, std::initializer_list<U>>
+        requires std::is_constructible_v<T, std::initializer_list<U>>
     [[nodiscard]] constexpr renamed(std::initializer_list<U> init) : storage_(init) {}
 
     constexpr renamed(T&& value) : storage_(std::move(value)) {}
@@ -61,7 +63,7 @@ public:
 
     template <typename U>
         requires(std::convertible_to<T, U> && !std::is_same_v<T, U>)
-    [[nodiscard]] constexpr operator U() const noexcept {
+    [[nodiscard]] constexpr operator U() const noexcept(noexcept(static_cast<U>(storage_))) {
         return static_cast<U>(storage_);
     }
 
@@ -86,6 +88,7 @@ public:
 private:
     T storage_;
 };
+// NOLINTEND(google-explicit-constructor)
 
 } // namespace sculk::reflection
 

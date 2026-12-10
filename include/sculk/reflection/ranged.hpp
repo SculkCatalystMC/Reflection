@@ -11,7 +11,9 @@
 
 namespace sculk::reflection {
 
-template <typename T, fixed_number<T> Min = std::numeric_limits<T>::min(), fixed_number<T> Max = std::numeric_limits<T>::max()>
+// Wrapper conversions intentionally preserve the underlying value's implicit conversions.
+// NOLINTBEGIN(google-explicit-constructor)
+template <typename T, fixed_number<T> Min = std::numeric_limits<T>::lowest(), fixed_number<T> Max = std::numeric_limits<T>::max()>
     requires std::is_arithmetic_v<T>
 class ranged {
     static_assert(*Min <= *Max, "Min must be less than Max");
@@ -43,8 +45,9 @@ public:
 
     constexpr void fix_range() noexcept { storage_ = std::clamp(storage_, *Min, *Max); }
 
-    friend std::ostream& operator<<(std::ostream& os, const ranged& num) noexcept { return os << num.storage(); }
+    friend std::ostream& operator<<(std::ostream& os, const ranged& num) { return os << num.storage(); }
 };
+// NOLINTEND(google-explicit-constructor)
 
 } // namespace sculk::reflection
 

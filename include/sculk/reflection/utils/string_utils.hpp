@@ -54,7 +54,7 @@ constexpr std::optional<T> str_to_num(std::string_view sv) {
 #endif
 }
 
-template <reflection::concepts::is_enum T, bool _IntCast = false>
+template <reflection::concepts::is_enum T, bool IntCast = false>
 constexpr std::optional<T> str_to_enum(std::string_view sv, bool case_sensitive = false) {
     using RT = std::remove_cvref_t<T>;
     if (auto val = case_sensitive ? magic_enum::enum_cast<RT>(sv) : magic_enum::enum_cast<RT>(sv, magic_enum::case_insensitive)) { return val; }
@@ -63,19 +63,19 @@ constexpr std::optional<T> str_to_enum(std::string_view sv, bool case_sensitive 
             return val;
         }
     }
-    if constexpr (_IntCast) {
+    if constexpr (IntCast) {
         if (auto num = str_to_num<std::underlying_type_t<T>>(sv)) { return static_cast<RT>(*num); }
     }
     return std::nullopt;
 }
 
-template <reflection::concepts::is_enum T, bool _IntCast = false>
+template <reflection::concepts::is_enum T, bool IntCast = false>
 constexpr std::optional<std::string> enum_to_str(T val) {
     if (auto name = magic_enum::enum_name(val); !name.empty()) { return std::string(name); }
     if constexpr (magic_enum::detail::subtype_v<std::remove_cvref_t<T>> == magic_enum::detail::enum_subtype::flags) {
         if (auto flag = magic_enum::enum_flags_name(val); !flag.empty()) { return std::string(flag); }
     }
-    if constexpr (_IntCast) {
+    if constexpr (IntCast) {
         return std::to_string(std::to_underlying(val));
     } else {
         return {};
@@ -84,21 +84,21 @@ constexpr std::optional<std::string> enum_to_str(T val) {
 
 constexpr bool is_upper(char c) { return c >= 'A' && c <= 'Z'; }
 constexpr bool is_lower(char c) { return c >= 'a' && c <= 'z'; }
-constexpr char to_upper(char c) { return is_lower(c) ? c - ('a' - 'A') : c; }
-constexpr char to_lower(char c) { return is_upper(c) ? c + ('a' - 'A') : c; }
+constexpr char to_upper(char c) { return is_lower(c) ? static_cast<char>(c - ('a' - 'A')) : c; }
+constexpr char to_lower(char c) { return is_upper(c) ? static_cast<char>(c + ('a' - 'A')) : c; }
 
 constexpr std::string to_snake_case(std::string_view s, char split = '-') {
     std::string r{};
     for (size_t i = 0; i < s.size(); ++i) {
-        std::uint8_t c        = s[i];
-        bool         is_upper = std::isupper(c);
+        char c        = s[i];
+        bool is_upper = std::isupper(static_cast<unsigned char>(c));
         if (c == '-' || c == ' ' || c == '_') { c = split; }
         if (is_upper && i > 0 && !r.empty() && r.back() != split) {
-            std::uint8_t prev = s[i - 1];
-            std::uint8_t next = (i + 1 < s.size()) ? s[i + 1] : 0;
+            auto prev = static_cast<unsigned char>(s[i - 1]);
+            auto next = (i + 1 < s.size()) ? static_cast<unsigned char>(s[i + 1]) : 0;
             if (std::islower(prev) || (std::isupper(prev) && std::islower(next))) { r.push_back(split); }
         }
-        r += is_upper ? static_cast<std::uint8_t>(std::tolower(c)) : c;
+        r += is_upper ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : c;
     }
     return r;
 }
@@ -106,14 +106,14 @@ constexpr std::string to_snake_case(std::string_view s, char split = '-') {
 constexpr std::string to_pascal_case(std::string_view s) {
     std::string r;
     bool        new_word = true;
-    for (std::uint8_t c : s) {
+    for (char c : s) {
         if (c == '_' || c == '-' || c == ' ') {
             new_word = true;
         } else if (new_word) {
-            r        += static_cast<std::uint8_t>(std::toupper(c));
+            r        += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
             new_word  = false;
         } else {
-            r += static_cast<std::uint8_t>(std::tolower(c));
+            r += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         }
     }
     return r;
@@ -121,7 +121,7 @@ constexpr std::string to_pascal_case(std::string_view s) {
 
 constexpr std::string to_camel_case(std::string_view s) {
     std::string r = to_pascal_case(s);
-    if (!r.empty()) { r[0] = static_cast<std::uint8_t>(std::tolower(static_cast<std::uint8_t>(r[0]))); }
+    if (!r.empty()) { r[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(r[0]))); }
     return r;
 }
 

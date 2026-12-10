@@ -7,98 +7,336 @@
 
 #include "sculk/reflection/jsonc/reflection.hpp"
 #include "tests.hpp"
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
 #include <list>
-#include <print>
+#include <map>
+#include <new>
 #include <set>
+#include <variant>
+#include <vector>
 
-struct TestType1 {
-    TestType1() = default;
-    TestType1(float data) : data_(data) {}
-    float data_;
+namespace r = sculk::reflection;
+namespace j = sculk::reflection::jsonc;
+
+struct NumberText {
+    std::string value;
 };
-
-struct TestType2 {
-    TestType2() = default;
-    TestType2(std::string_view data) : data_(data) {}
-    std::string data_;
+struct ThrowingValue {
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    operator std::string() const { throw std::bad_alloc(); }
 };
-
+struct ThrowingNumber {};
 namespace sculk::reflection::jsonc {
 template <>
-struct serializer<TestType1> {
-    static float                    to_float(const TestType1& t) { return t.data_; }
-    static std::optional<TestType1> from_float(float v) { return TestType1{v}; }
+struct serializer<NumberText> {
+    static std::string               to_any_number(const NumberText& n) { return n.value; }
+    static std::optional<NumberText> from_any_number(std::string_view n) { return NumberText{std::string(n)}; }
 };
 template <>
-struct serializer<TestType2> {
-    static std::string              to_any_number(const TestType2& t) { return t.data_; }
-    static std::optional<TestType2> from_any_number(std::string_view v) { return TestType2{v}; }
+struct serializer<ThrowingNumber> {
+    static double                        to_float(const ThrowingNumber&) { throw std::bad_alloc(); }
+    static std::optional<ThrowingNumber> from_float(double) { return ThrowingNumber{}; }
 };
 } // namespace sculk::reflection::jsonc
 
-enum class TestEnum : std::uint8_t { XButton1 = 0x05, XButton2 = 0x06, AAA = 0x07, BBB = 0x08, CCC = 0x09, DDD = 0x0E };
-
-enum class TestEnumFlag { AAA = 0, BBB = 1 << 0, CCC = 1 << 1, DDD = 1 << 2, EEE = BBB | DDD };
-
-struct Test26 {
-    void call(std::string_view val) { std::println("value: {}", val); }
-};
-
-struct Test27 {
-    void call() { std::println("auto save"); }
-};
-
-enum class MacroButton : std::uint8_t {
-    XButton1 = 0x05,
-    XButton2 = 0x06,
-};
-
-struct Config {
-    std::string                                                                                       test_1{"test string"};
-    sculk::reflection::annotated<std::string, "xiwhgasdjjhoikwq">                                     test_2{"test string with comments"};
-    sculk::reflection::renamed<sculk::reflection::annotated<std::string, "738whdbhahisdS">, "test-3"> test_3{
-        "test string with renamed key and comments"
+enum class Choice { first, second };
+struct Settings {
+    r::annotated<int, "comment">            count{5};
+    r::renamed<std::string, "display-name"> name{"example"};
+    std::vector<int>                        values{1, 2, 3};
+    std::list<int>                          list{4, 5};
+    std::set<int>                           set{6, 7};
+    std::map<int, std::string>              labels{
+        {12, "twelve"}
     };
-    int                                                            test_4{232123};
-    double                                                         test_5{3.526781};
-    float                                                          test_6{26781.234f};
-    int16_t                                                        test_7{-2671};
-    std::optional<std::uint8_t>                                    test_8{{123}};
-    std::string                                                    test_9{"str\n\"\" test"};
-    TestType1                                                      test_10{123.456f};
-    sculk::reflection::ranged<short, -3, 5678>                     test_11{23345};
-    TestEnum                                                       test_12{TestEnum(3)};
-    TestEnumFlag                                                   test_13{TestEnumFlag(6)};
-    std::variant<bool, float, int, std::uint64_t>                  test_14{2.345f};
-    std::tuple<int, int, std::string, float, TestEnum>             test_15{234, -3782, "wyuhdsj", 7.492f, TestEnum::BBB};
-    std::list<sculk::reflection::annotated<int, "xwsaijnjhiknjk">> test_16{1, 2, 3, 4, 5, 6, 7, 8, 9};
-    std::vector<std::string>                                       test_17{"xxxxx", "yyyyy"};
-    std::array<short, 4>                                           test_18{22, 33, 44, 55};
-    bool                                                           test_19{false};
-    std::unordered_map<float, float>                               test_20{
-        {{1.0f, 2.3f}, {4.3f, 5.32f}, {23.0f, 2.45f}}
-    };
-    std::map<TestEnum, std::variant<bool, int, std::string>> test_21{
-        {{TestEnum::AAA, false}, {TestEnum::BBB, 123456}, {TestEnum::CCC, "test 21"}}
-    };
-    TestType2 test_22{"123456787654323456789824324543454323456765432345676543765432345678"};
-    struct {
-        int                                            xxxxx = 123;
-        sculk::reflection::annotated<double, "double"> yyyyy = 64738.543;
-    } test_23{};
-    std::set<int>                                         test_24{1, 23, 456};
-    std::vector<sculk::jsonc::ordered_jsonc::object_type> test_25{};
-    sculk::reflection::dispatcher<std::string, Test26>    test_26{};
-    sculk::reflection::dispatcher<int, Test27>            test_27{};
-    long double                                           test_28{78901234567890.12335687654L};
-    MacroButton                                           macro_button{MacroButton::XButton2};
+    std::optional<int>                                    optional{7};
+    std::variant<bool, int, double>                       variant{2.5};
+    std::array<int, 2>                                    pair{4, 9};
+    Choice                                                choice{Choice::second};
+    NumberText                                            number{"123456789012345678901234567890"};
+    std::vector<sculk::jsonc::ordered_jsonc::object_type> json_objects;
 };
 
-void test_jsonc() {
-    sculk::reflection::annotated<Config, "test config", "xxxxx"> settings{};
+struct Listener {
+    int  calls{};
+    void call(int) { ++calls; }
+};
+struct Two {
+    int first{};
+    int second{};
+};
+struct PatchInner {
+    int x{1};
+    int y{2};
+};
+struct PatchSettings {
+    PatchInner         nested{};
+    std::vector<int>   values{1, 2};
+    std::optional<int> optional{7};
+};
 
-    auto res = sculk::reflection::jsonc::load_file(settings, "./test.jsonc");
-    if (!res) { std::println("{}", res.error()); }
-    auto res2 = sculk::reflection::jsonc::serialize(settings);
-    (void)res2;
+static_assert(!noexcept(std::declval<r::fixed_string<4>>().operator std::string()));
+static_assert(noexcept(std::declval<r::fixed_string<4>>().view()));
+static_assert(!noexcept(std::declval<r::annotated<ThrowingValue>>().operator std::string()));
+static_assert(!noexcept(std::declval<r::renamed<ThrowingValue, "x">>().operator std::string()));
+static_assert((r::fixed_string{"ab"} + r::fixed_string{"cd"}).view() == "abcd");
+static_assert(std::is_convertible_v<int, r::annotated<int>>);
+static_assert(std::is_convertible_v<int, r::ranged<int>>);
+static_assert(std::is_convertible_v<r::annotated<int>, int>);
+
+namespace {
+int failures = 0;
+#define CHECK(expr)                                                                                                                                  \
+    do {                                                                                                                                             \
+        if (!(expr)) {                                                                                                                               \
+            std::cerr << __FILE__ << ':' << __LINE__ << ": " << #expr << '\n';                                                                       \
+            ++failures;                                                                                                                              \
+        }                                                                                                                                            \
+    } while (false)
+
+template <bool O, bool A>
+void round_trip() {
+    Settings input;
+    input.json_objects.emplace_back();
+    input.json_objects.back()["value"] = 13;
+    auto encoded                       = j::serialize<O, A>(input);
+    CHECK(encoded.has_value());
+    if (!encoded) { return; }
+    auto text = encoded->dump();
+    CHECK(text.has_value());
+    if (!text) { return; }
+    using J     = j::detail::basic_jsonc<O, A>;
+    auto parsed = J::parse_full(*text);
+    CHECK(parsed.has_value());
+    if (!parsed) { return; }
+    Settings result;
+    result.values.clear();
+    result.labels.clear();
+    auto decoded = j::deserialize<O, A>(result, *parsed);
+    CHECK(decoded.has_value());
+    if (!decoded) {
+        std::cerr << decoded.error() << '\n';
+        return;
+    }
+    CHECK(*result.count == 5);
+    CHECK(*result.name == "example");
+    CHECK(result.values == input.values);
+    CHECK(result.list == input.list);
+    CHECK(result.set == input.set);
+    CHECK(result.labels == input.labels);
+    CHECK(result.optional == input.optional);
+    CHECK(result.variant == input.variant);
+    CHECK(result.pair == input.pair);
+    CHECK(result.choice == input.choice);
+    CHECK(result.number.value == input.number.value);
+    CHECK(result.json_objects.size() == 1);
+    if (result.json_objects.size() == 1) {
+        const auto& object = result.json_objects.front();
+        auto        value  = object["value"];
+        CHECK(value.has_value());
+        if (value) {
+            auto number = value->get().get<int>();
+            CHECK(number && *number == 13);
+        }
+    }
+    if constexpr (A) { CHECK(result.count.has_comments()); }
+}
+
+template <bool O, bool A>
+void merge_integration() {
+    using J             = j::detail::basic_jsonc<O, A>;
+    auto encoded        = j::serialize<O, A>(PatchSettings{});
+    auto patch          = J::parse_full(R"({"nested":{"x":null,"y":9},"values":[3],"optional":null})");
+    auto expected_patch = J::parse_full(R"({"nested":{"y":9},"values":[3]})");
+    CHECK(encoded && patch && expected_patch);
+    if (!encoded || !patch || !expected_patch) { return; }
+
+    auto merged = *encoded;
+    merged.merge_patch(*patch);
+    CHECK(merged == *expected_patch);
+    PatchSettings patched;
+    auto          result = j::deserialize<O, A>(patched, merged);
+    CHECK(result.has_value());
+    CHECK(patched.nested.x == 1 && patched.nested.y == 9);
+    CHECK(patched.values == std::vector<int>{3});
+    CHECK(patched.optional == 7);
+
+    auto expected_deep = J::parse_full(R"({"nested":{"x":null,"y":9},"values":[1,2,3],"optional":null})");
+    CHECK(expected_deep.has_value());
+    if (!expected_deep) { return; }
+    encoded->deep_merge(*patch, true);
+    auto dumped = encoded->dump();
+    CHECK(dumped.has_value());
+    if (!dumped) { return; }
+    auto normalized = J::parse_full(*dumped);
+    CHECK(normalized && *normalized == *expected_deep);
+}
+
+void errors() {
+    using J             = sculk::jsonc::ordered_jsonc;
+    auto invalid_number = j::serialize(NumberText{"not a number"});
+    CHECK(!invalid_number);
+    CHECK(!j::serialize(std::numeric_limits<double>::infinity()));
+    r::annotated<ThrowingValue> throwing;
+    bool                        propagated = false;
+    try {
+        (void)throwing.operator std::string();
+    } catch (const std::bad_alloc&) { propagated = true; }
+    CHECK(propagated);
+    propagated = false;
+    try {
+        auto result = j::serialize(ThrowingNumber{});
+        CHECK(!result);
+    } catch (const std::bad_alloc&) { propagated = true; }
+    CHECK(propagated);
+    auto invalid = J::parse_full("{\"a\": 1} trailing");
+    CHECK(!invalid);
+    if (!invalid) { CHECK(!invalid.error().message().empty()); }
+    int  number   = 11;
+    auto overflow = J::parse_full("999999999999999999999999999999");
+    CHECK(overflow.has_value());
+    if (overflow) {
+        CHECK(!j::deserialize(number, *overflow));
+        CHECK(number == 11);
+    }
+    auto     negative        = J::parse_full("-1");
+    unsigned unsigned_number = 9;
+    if (negative) {
+        CHECK(!j::deserialize(unsigned_number, *negative));
+        CHECK(unsigned_number == 9);
+    }
+    auto                         wrong = J::parse_full("\"not a number\"");
+    r::dispatcher<int, Listener> dispatch{4};
+    if (wrong) {
+        CHECK(!j::deserialize(dispatch, *wrong));
+        CHECK(dispatch.listener().calls == 0);
+    }
+    auto valid = J::parse_full("12");
+    if (valid) {
+        CHECK(j::deserialize(dispatch, *valid));
+        CHECK(dispatch.listener().calls == 1);
+    }
+    auto             array = J::parse_full("[1,\"bad\"]");
+    std::vector<int> values{42};
+    if (array) {
+        CHECK(!j::deserialize(values, *array));
+        CHECK(values == std::vector<int>{42});
+    }
+    auto     object = J::parse_full(R"({"values": [1,"bad"]})");
+    Settings settings;
+    if (object) {
+        auto result = j::deserialize(settings, *object);
+        CHECK(!result);
+        if (!result) { CHECK(result.error().find("values") != std::string::npos); }
+    }
+    auto                       collision = J::parse_full(R"({"1":"a","01":"b"})");
+    std::map<int, std::string> map{
+        {7, "unchanged"}
+    };
+    if (collision) {
+        CHECK(!j::deserialize(map, *collision));
+        CHECK(map.size() == 1 && map.at(7) == "unchanged");
+    }
+    auto same_name = [](std::string_view) -> std::string { return "duplicate"; };
+    CHECK(!j::serialize(settings, same_name));
+    auto one_key = J::parse_full("{\"duplicate\": 1}");
+    if (one_key) {
+        auto two_names = [](std::string_view) -> std::string { return "duplicate"; };
+        Two  two;
+        CHECK(!j::deserialize(two, *one_key, two_names));
+    }
+    r::ranged<double> negative_range{-2.0};
+    CHECK(*negative_range == -2.0);
+    r::renamed<std::string, "alias"> renamed{"hello"};
+    CHECK(std::format("{}", renamed) == "hello");
+}
+
+void utility_tests() {
+    CHECK(r::string_utils::to_snake_case("HTTPServerName") == "http-server-name");
+    CHECK(r::string_utils::to_pascal_case("hello-world") == "HelloWorld");
+    CHECK(r::string_utils::to_camel_case("hello-world") == "helloWorld");
+    const std::string high_byte(1, static_cast<char>(0xff));
+    CHECK(r::string_utils::to_snake_case(high_byte) == high_byte);
+    CHECK(r::string_utils::to_pascal_case(high_byte) == high_byte);
+    r::annotated<int, "first", "second"> value{1};
+    value.remove_comment(0);
+    value.remove_comment(5);
+    CHECK(value.get_comments().size() == 1 && value.get_comments().front() == "second");
+}
+
+void files() {
+    const std::filesystem::path path = "reflection-test-config.jsonc";
+    std::error_code             ec;
+    std::filesystem::remove(path, ec);
+    CHECK(!ec);
+    Settings   input;
+    j::options missing;
+    missing.create_if_missing = false;
+    CHECK(!j::load_file(input, path, missing));
+    CHECK(!std::filesystem::exists(path));
+    auto created = j::load_file(input, path);
+    CHECK(created.has_value());
+    CHECK(std::filesystem::exists(path));
+    *input.name = "updated";
+    auto saved  = j::save_file(input, path);
+    CHECK(saved.has_value());
+    if (saved) {
+        Settings   output;
+        j::options opts;
+        opts.rewrite_condition = j::options::policy::never_rewrite;
+        auto loaded            = j::load_file(output, path, opts);
+        CHECK(loaded.has_value());
+        CHECK(*output.name == "updated");
+        CHECK(output.number.value == input.number.value);
+        auto     original     = r::file_utils::read_file(path);
+        Settings invalid_utf8 = input;
+        *invalid_utf8.name    = std::string(1, static_cast<char>(0xff));
+        j::options ascii;
+        ascii.ensure_ascii = true;
+        CHECK(!j::save_file(invalid_utf8, path, ascii));
+        auto after = r::file_utils::read_file(path);
+        CHECK(original && after && *original == *after);
+    }
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << "{\"count\": 1} trailing";
+    }
+    j::options no_rewrite;
+    no_rewrite.rewrite_condition = j::options::policy::never_rewrite;
+    auto invalid                 = j::load_file(input, path, no_rewrite);
+    CHECK(!invalid);
+    if (!invalid) { CHECK(invalid.error().find("trailing") != std::string::npos); }
+    CHECK(!j::save_file(input, path));
+    auto content = r::file_utils::read_file(path);
+    CHECK(content && *content && (**content).find("trailing") != std::string::npos);
+    CHECK(!j::save_file(input, path / "child"));
+    std::filesystem::remove(path, ec);
+    CHECK(!ec);
+    const std::filesystem::path directory = "reflection-test-directory";
+    CHECK(std::filesystem::create_directory(directory, ec));
+    CHECK(!ec);
+    CHECK(!r::file_utils::write_file(directory, "content"));
+    CHECK(std::filesystem::is_directory(directory));
+    std::filesystem::remove(directory, ec);
+    CHECK(!ec);
+}
+} // namespace
+
+int test_jsonc() {
+    round_trip<true, true>();
+    round_trip<true, false>();
+    round_trip<false, true>();
+    round_trip<false, false>();
+    merge_integration<true, true>();
+    merge_integration<true, false>();
+    merge_integration<false, true>();
+    merge_integration<false, false>();
+    errors();
+    utility_tests();
+    files();
+    return failures ? 1 : 0;
 }

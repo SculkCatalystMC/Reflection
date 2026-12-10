@@ -6,314 +6,190 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #pragma once
-#include "sculk/reflection/detail/concepts.hpp"
 #include "sculk/reflection/detail/pfr.hpp"
-#include "sculk/reflection/detail/priority_tag.hpp"
-#include "sculk/reflection/jsonc/detail/jsonc_header.hpp"
+#include "sculk/reflection/jsonc/detail/concepts.hpp"
 #include "sculk/reflection/jsonc/detail/options.hpp"
-#include "sculk/reflection/jsonc/detail/serializer.hpp"
-#include "sculk/reflection/utils/string_utils.hpp"
+#include <cmath>
+#include <expected>
+#include <functional>
 
 namespace sculk::reflection::jsonc {
+namespace detail {
 
-namespace {
-
-template <reflection::concepts::is_arithmetic T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<10>);
-
-template <concepts::is_jsonc_array T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <concepts::is_jsonc_object T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <concepts::is_jsonc_variant T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_boolean_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_signed_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_unsigned_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_float_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_string_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_object_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_array_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_high_precision_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<9>);
-
-template <concepts::is_renamed T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<8>);
-
-template <concepts::is_annotated T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<7>);
-
-template <concepts::is_dispatcher T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<6>);
-
-template <concepts::is_optional T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<6>);
-
-template <concepts::is_ranged T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<5>);
-
-template <reflection::concepts::is_enum T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<5>);
-
-template <concepts::is_variant T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<4>);
-
-template <concepts::is_string_convertible T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<3>);
-
-template <concepts::is_tuple_like T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<3>);
-
-template <concepts::is_array_like T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<2>);
-
-template <concepts::is_associative T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<2>);
-
-template <concepts::is_aggregate T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<1>);
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<0>);
-
-} // namespace
-
-template <bool IsOrdered = true, bool AllowComments = true, typename T>
-[[nodiscard]] constexpr detail::basic_jsonc<IsOrdered, AllowComments> serialize(const T& t, const options& options = {}) {
-    return serialize<IsOrdered, AllowComments>(t, builtin_key_formatter::default_key_formatter, options);
-}
-
-template <bool IsOrdered = true, bool AllowComments = true, typename T, concepts::is_key_formatter F>
-[[nodiscard]] constexpr detail::basic_jsonc<IsOrdered, AllowComments> serialize(const T& t, F&& key_formatter, const options& options = {}) {
-    return serialize_impl<T, F, IsOrdered, AllowComments>(t, options, std::forward<F>(key_formatter), priority_tag<10>{});
-}
-
-namespace {
-
-template <reflection::concepts::is_arithmetic T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<10>) {
-    return t;
-}
-
-template <concepts::is_jsonc_array T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    detail::basic_jsonc<O, A> res{};
-    for (const auto& e : t) { res.push_back(detail::basic_jsonc<O, A>(e)); }
-    return res;
-}
-
-template <concepts::is_jsonc_object T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    detail::basic_jsonc<O, A> res{};
-    for (const auto& [k, v] : t) { res[k] = detail::basic_jsonc<O, A>(v); }
-    return res;
-}
-
-template <concepts::is_jsonc_variant T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return static_cast<detail::basic_jsonc<O, A>>(t);
-}
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_boolean_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return static_cast<bool>(serializer<T>::to_boolean(t));
-}
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_signed_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return static_cast<std::int64_t>(serializer<T>::to_signed(t));
-}
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_unsigned_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return static_cast<std::uint64_t>(serializer<T>::to_unsigned(t));
-}
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_float_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return static_cast<long double>(serializer<T>::to_float(t));
-}
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_string_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return static_cast<std::string>(serializer<T>::to_string(t));
-}
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_object_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return static_cast<detail::basic_jsonc<O, A>::object_type>(serializer<T>::to_object(t));
-}
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_array_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return static_cast<detail::basic_jsonc<O, A>::array_type>(serializer<T>::to_array(t));
-}
-
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-    requires traits::is_high_precision_type_v<T, O, A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<9>) {
-    return detail::basic_jsonc<O, A>::from_any_number(static_cast<std::string>(serializer<T>::to_any_number(t)), true).value_or(0);
-}
-
-template <concepts::is_renamed T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<8>) {
-    using VT = std::remove_cvref_t<decltype(*t)>;
-    return serialize_impl<VT, F, O, A>(*t, options, std::forward<F>(kfmt), priority_tag<10>{});
-}
-
-template <concepts::is_annotated T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<7>) {
-    using VT    = std::remove_cvref_t<decltype(*t)>;
-    auto result = serialize_impl<VT, F, O, A>(*t, options, std::forward<F>(kfmt), priority_tag<10>{});
-    if constexpr (A) {
-        if (t.has_comments()) { result.set_before_comments(t.get_comments()); }
-    }
-    return result;
-}
-
-template <concepts::is_dispatcher T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<6>) {
-    using VT = std::remove_cvref_t<decltype(*t)>;
-    return serialize_impl<VT, F, O, A>(*t, options, std::forward<F>(kfmt), priority_tag<10>{});
-}
-
-template <concepts::is_optional T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<6>) {
-    if (t) {
-        using VT = std::remove_cvref_t<decltype(*t)>;
-        return serialize_impl<VT, F, O, A>(*t, options, std::forward<F>(kfmt), priority_tag<10>{});
-    }
-    return nullptr;
-}
-
-template <concepts::is_ranged T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<5>) {
-    using VT = std::remove_cvref_t<decltype(*t)>;
-    return serialize_impl<VT, F, O, A>(*t, options, std::forward<F>(kfmt), priority_tag<10>{});
-}
-
-template <reflection::concepts::is_enum T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&&, priority_tag<5>) {
-    if (options.enum_cast_prefer_string) {
-        if (auto name = string_utils::enum_to_str<T>(t); name) { return *name; }
-    }
-    return std::to_underlying(t);
-}
-
-template <concepts::is_variant T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<4>) {
-    return std::visit(
-        [&](const auto& val) {
-            using VT = std::remove_cvref_t<decltype(val)>;
-            return serialize_impl<VT, F, O, A>(val, options, std::forward<F>(kfmt), priority_tag<10>{});
-        },
-        t
-    );
-}
-
-template <concepts::is_string_convertible T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options&, F&&, priority_tag<3>) {
-    return static_cast<std::string>(t);
-}
-
-template <concepts::is_tuple_like T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<3>) {
-    detail::basic_jsonc<O, A> res = detail::basic_jsonc<O, A>::array();
-    std::apply(
-        [&](const auto&... args) {
-            (([&](const auto& val) {
-                 using VT = std::remove_cvref_t<decltype(val)>;
-                 res.push_back(serialize_impl<VT, F, O, A>(val, options, std::forward<F>(kfmt), priority_tag<10>{}));
-             }(args)),
-             ...);
-        },
-        t
-    );
-    return res;
-}
-
-template <concepts::is_array_like T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<2>) {
-    detail::basic_jsonc<O, A> res = detail::basic_jsonc<O, A>::array();
-    for (const auto& val : t) {
-        using VT = std::remove_cvref_t<decltype(val)>;
-        res.push_back(serialize_impl<VT, F, O, A>(val, options, std::forward<F>(kfmt), priority_tag<10>{}));
-    }
-    return res;
-}
-
-template <concepts::is_associative T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<2>) {
-    static_assert(
-        traits::is_stringifiable_type_v<typename std::remove_cvref_t<T>::key_type, O, A>,
-        "the key type of the associative container must be convertible to a string"
-    );
-    detail::basic_jsonc<O, A> res = detail::basic_jsonc<O, A>::object();
-    for (const auto& [key, val] : t) {
-        using VT                         = std::remove_cvref_t<decltype(val)>;
-        res[detail::type_to_string(key)] = serialize_impl<VT, F, O, A>(val, options, std::forward<F>(kfmt), priority_tag<10>{});
-    }
-    return res;
-}
-
-template <concepts::is_aggregate T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T& t, const options& options, F&& kfmt, priority_tag<1>) {
-    auto result = detail::basic_jsonc<O, A>::object();
-    pfr::for_each_field_with_name(t, [&](std::string_view key, const auto& val) {
-        auto name = std::invoke(kfmt, key);
-        using VT  = std::remove_cvref_t<decltype(val)>;
-        if constexpr (traits::is_renamed_v<VT>) { name = val.view(); }
-        auto res = serialize_impl<VT, F, O, A>(val, options, std::forward<F>(kfmt), priority_tag<10>{});
-        if (!res.is_null() || options.keep_null) {
-            result[name] = res;
+template <bool O, bool A, typename T, typename F>
+std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const options& opts, F& formatter) {
+    using J = basic_jsonc<O, A>;
+    using V = std::remove_cvref_t<T>;
+    if constexpr (reflection::concepts::is_arithmetic<V>) {
+        if constexpr (std::is_floating_point_v<V>) {
+            if (!std::isfinite(t)) { return std::unexpected("non-finite numbers cannot be serialized"); }
+        }
+        return J(t);
+    } else if constexpr (concepts::is_jsonc_array<V>) {
+        J result = J::array();
+        for (const auto& value : t) {
+            auto inserted = result.push_back(J(value));
+            if (!inserted) { return std::unexpected(inserted.error().message()); }
+        }
+        return result;
+    } else if constexpr (concepts::is_jsonc_object<V>) {
+        J result = J::object();
+        for (const auto& [key, value] : t) {
+            auto entry = result[key];
+            if (!entry) { return std::unexpected(entry.error().message()); }
+            entry->get() = J(value);
+        }
+        return result;
+    } else if constexpr (concepts::is_jsonc_variant<V>) {
+        return J(t);
+    } else if constexpr (traits::is_boolean_type_v<V, O, A>) {
+        return J(static_cast<bool>(serializer<V>::to_boolean(t)));
+    } else if constexpr (traits::is_signed_type_v<V, O, A>) {
+        return J(static_cast<std::int64_t>(serializer<V>::to_signed(t)));
+    } else if constexpr (traits::is_unsigned_type_v<V, O, A>) {
+        return J(static_cast<std::uint64_t>(serializer<V>::to_unsigned(t)));
+    } else if constexpr (traits::is_float_type_v<V, O, A>) {
+        const auto value = static_cast<long double>(serializer<V>::to_float(t));
+        if (!std::isfinite(value)) { return std::unexpected("non-finite numbers cannot be serialized"); }
+        return J(value);
+    } else if constexpr (traits::is_string_type_v<V, O, A>) {
+        return J(static_cast<std::string>(serializer<V>::to_string(t)));
+    } else if constexpr (traits::is_object_type_v<V, O, A>) {
+        return J(static_cast<typename J::object_type>(serializer<V>::to_object(t)));
+    } else if constexpr (traits::is_array_type_v<V, O, A>) {
+        return J(static_cast<typename J::array_type>(serializer<V>::to_array(t)));
+    } else if constexpr (traits::is_high_precision_type_v<V, O, A>) {
+        auto value = J::from_any_number(static_cast<std::string>(serializer<V>::to_any_number(t)), true);
+        if (!value) { return std::unexpected("invalid number from custom serializer"); }
+        return std::move(*value);
+    } else if constexpr (concepts::is_renamed<V> || concepts::is_dispatcher<V> || concepts::is_ranged<V>) {
+        return serialize_value<O, A>(*t, opts, formatter);
+    } else if constexpr (concepts::is_annotated<V>) {
+        auto result = serialize_value<O, A>(*t, opts, formatter);
+        if (!result) { return result; }
+        if constexpr (A) {
+            if (t.has_comments()) { result->set_before_comments(t.get_comments()); }
+        }
+        return result;
+    } else if constexpr (concepts::is_optional<V>) {
+        if (t) { return serialize_value<O, A>(*t, opts, formatter); }
+        return J(nullptr);
+    } else if constexpr (reflection::concepts::is_enum<V>) {
+        if (opts.enum_cast_prefer_string) {
+            if (auto name = string_utils::enum_to_str<V>(t)) { return J(*name); }
+        }
+        return J(std::to_underlying(t));
+    } else if constexpr (concepts::is_variant<V>) {
+        if (t.valueless_by_exception()) { return std::unexpected("variant has no value"); }
+        return std::visit([&](const auto& value) { return serialize_value<O, A>(value, opts, formatter); }, t);
+    } else if constexpr (concepts::is_string_convertible<V>) {
+        return J(static_cast<std::string>(t));
+    } else if constexpr (concepts::is_tuple_like<V>) {
+        J                                result = J::array();
+        std::expected<void, std::string> status;
+        std::apply(
+            [&](const auto&... values) {
+                (
+                    [&] {
+                        if (!status) { return; }
+                        auto value = serialize_value<O, A>(values, opts, formatter);
+                        if (!value) {
+                            status = std::unexpected(value.error());
+                            return;
+                        }
+                        auto inserted = result.push_back(std::move(*value));
+                        if (!inserted) { status = std::unexpected(inserted.error().message()); }
+                    }(),
+                    ...);
+            },
+            t
+        );
+        if (!status) { return std::unexpected(status.error()); }
+        return result;
+    } else if constexpr (concepts::is_array_like<V>) {
+        J result = J::array();
+        for (const auto& element : t) {
+            auto value = serialize_value<O, A>(element, opts, formatter);
+            if (!value) { return std::unexpected(value.error()); }
+            auto inserted = result.push_back(std::move(*value));
+            if (!inserted) { return std::unexpected(inserted.error().message()); }
+        }
+        return result;
+    } else if constexpr (concepts::is_associative<V>) {
+        static_assert(traits::is_stringifiable_type_v<typename V::key_type, O, A>, "map keys must be convertible to strings");
+        J result = J::object();
+        for (const auto& [key, element] : t) {
+            auto value = serialize_value<O, A>(element, opts, formatter);
+            if (!value) { return std::unexpected(value.error()); }
+            auto name   = type_to_string(key);
+            auto exists = result.contains(name);
+            if (!exists) { return std::unexpected(exists.error().message()); }
+            if (*exists) { return std::unexpected(std::format("duplicate serialized key '{}'", name)); }
+            auto entry = result[name];
+            if (!entry) { return std::unexpected(entry.error().message()); }
+            entry->get() = std::move(*value);
+        }
+        return result;
+    } else if constexpr (concepts::is_aggregate<V>) {
+        J                                result = J::object();
+        std::expected<void, std::string> status;
+        pfr::for_each_field_with_name(t, [&](std::string_view key, const auto& field) {
+            if (!status) { return; }
+            std::string name(std::invoke(formatter, key));
+            if constexpr (traits::is_renamed_v<std::remove_cvref_t<decltype(field)>>) { name = field.view(); }
+            auto value = serialize_value<O, A>(field, opts, formatter);
+            if (!value) {
+                status = std::unexpected(std::format("field '{}': {}", name, value.error()));
+                return;
+            }
+            if (value->is_null() && !opts.keep_null) { return; }
+            auto exists = result.contains(name);
+            if (!exists) {
+                status = std::unexpected(exists.error().message());
+                return;
+            }
+            if (*exists) {
+                status = std::unexpected(std::format("duplicate serialized field '{}'", name));
+                return;
+            }
+            auto entry = result[name];
+            if (!entry) {
+                status = std::unexpected(entry.error().message());
+                return;
+            }
+            entry->get() = std::move(*value);
             if constexpr (A) {
-                if (res.has_before_comments()) {
-                    result.set_key_before_comments(name, res.get_before_comments());
-                    result[name].clear_before_comments();
+                if (entry->get().has_before_comments()) {
+                    auto comments = result.set_key_before_comments(name, entry->get().before_comments());
+                    if (!comments) {
+                        status = std::unexpected(comments.error().message());
+                        return;
+                    }
+                    if (!*comments) {
+                        status = std::unexpected(std::format("missing field '{}' while setting comments", name));
+                        return;
+                    }
+                    entry->get().clear_before_comments();
                 }
             }
-        }
-    });
-    return result;
+        });
+        if (!status) { return std::unexpected(status.error()); }
+        return result;
+    } else {
+        static_assert(traits::always_false_v<V>, "type is not reflectable");
+    }
 }
 
-template <typename T, concepts::is_key_formatter F, bool O, bool A>
-constexpr detail::basic_jsonc<O, A> serialize_impl(const T&, const options&, F&&, priority_tag<0>) {
-    static_assert(traits::always_false_v<T>, "type is not reflectable.");
+} // namespace detail
+
+template <bool IsOrdered = true, bool AllowComments = true, typename T, concepts::is_key_formatter F>
+[[nodiscard]] auto serialize(const T& t, F&& formatter, const options& opts = {})
+    -> std::expected<detail::basic_jsonc<IsOrdered, AllowComments>, std::string> {
+    return detail::serialize_value<IsOrdered, AllowComments>(t, opts, formatter);
 }
 
-} // namespace
-
+template <bool IsOrdered = true, bool AllowComments = true, typename T>
+[[nodiscard]] auto serialize(const T& t, const options& opts = {}) -> std::expected<detail::basic_jsonc<IsOrdered, AllowComments>, std::string> {
+    return serialize<IsOrdered, AllowComments>(t, builtin_key_formatter::default_key_formatter, opts);
+}
 } // namespace sculk::reflection::jsonc

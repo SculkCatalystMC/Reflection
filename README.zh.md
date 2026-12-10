@@ -38,7 +38,7 @@
 
 当前仓库使用：
 
-- `JSONC` v1.4.0
+- `libjsonc` 2.0.0 开发版提交 `3b6553f433b0bde414bf77d156fd59be8d9cf5b0`
 - `boost_pfr` 2.2.0
 - `magic_enum` v0.9.7
 
@@ -67,16 +67,18 @@ struct AppConfig {
 int main() {
     AppConfig cfg{};
 
-    sculk::reflection::options opts{};
+    sculk::reflection::jsonc::options opts{};
     opts.indent = 4;
     opts.allow_trailing_comma = true;
     opts.keep_extra_comments = true;
 
     // 文件存在时读取，不存在时生成默认配置
-    sculk::reflection::jsonc::load_file(cfg, "./config.jsonc", opts);
+    auto loaded = sculk::reflection::jsonc::load_file(cfg, "./config.jsonc", opts);
+    if (!loaded) { return 1; }
 
     // 主动保存
-    sculk::reflection::jsonc::save_file(cfg, "./config.jsonc", opts);
+    auto saved = sculk::reflection::jsonc::save_file(cfg, "./config.jsonc", opts);
+    if (!saved) { return 1; }
 }
 ```
 
@@ -116,21 +118,44 @@ target_link_libraries(app PRIVATE reflection::reflection)
 
 ## ⚙️ 常用配置
 
-`sculk::reflection::options` 的常用字段：
+`sculk::reflection::jsonc::options` 的常用字段：
 
 - `indent`: 缩进宽度
 - `ignore_comments`: 解析/输出时忽略注释
 - `allow_trailing_comma`: 允许尾逗号
 - `keep_extra_comments`: 回写时尽量保留额外注释
 - `float_keep_precision`: 保留浮点精度
-- `rewrite_policy`: `always` / `format` / `error` / `never`
+- `rewrite_condition`: `always_rewrite` / `rewrite_on_format` / `rewrite_on_error` / `never_rewrite`
+
+## 错误与文件安全
+
+`serialize`、`deserialize`、`load_file` 和 `save_file` 返回 `std::expected`，使用前应检查结果。
+libjsonc 使用带详细错误信息的 `JSONC_USE_EXPECTED` 模式。交换 libjsonc 类型的所有翻译单元必须使用一致的
+libjsonc 配置（包括有序映射选项）。直接包含头文件时须在包含 libjsonc 前定义 `JSONC_USE_EXPECTED`；
+CMake 目标会提供该定义。本库不捕获分配异常或用户回调异常；libjsonc 自身不保证 expected 模式下的分配失败可恢复。
+
+文件解析要求消费完整输入，并区分文件不存在与 I/O 错误。保存时先在同目录写入临时文件，成功后再替换目标；
+替换行为取决于文件系统，不保证断电持久性或保留原文件元数据。替换符号链接时替换的是链接本身，而非目标。
+保留注释时，现有文件格式无效会导致保存失败，不会覆盖该文件。
+
+`serialize` 返回的值暴露了 libjsonc 接口。`merge_patch` 遵循 RFC 7396：对象中的 null 字段会删除对应键，
+数组会被整体替换。此前使用递归合并接口 `merge_patch(value, merge_list)` 的代码应改为
+`deep_merge(value, merge_list)`；后者将 null 保留为普通值。
+
+默认 `rewrite_condition` 为 `always_rewrite`：加载无效文件时可能用当前值重写该文件。
+设置为 `never_rewrite` 可以阻止重写。聚合类型反序列化可能在后续字段失败前修改前面的字段；
+序列和映射在整个转换成功后才提交。
 
 ## 🧪 构建
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+ctest --test-dir build --output-on-failure
 ```
+
+`cmake --install build --prefix <prefix>` 会安装头文件、固定版本的依赖及 CMake 包。
+消费工程可使用 `find_package(reflection CONFIG REQUIRED)` 并链接 `reflection::reflection`。
 
 ## 📜 开源协议
 
