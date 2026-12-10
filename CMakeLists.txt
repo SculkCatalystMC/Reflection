@@ -65,19 +65,10 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/boostorg/pfr.git
     GIT_TAG 2.2.0
 )
-FetchContent_Declare(
-    magic_enum
-    GIT_REPOSITORY https://github.com/Neargye/magic_enum.git
-    GIT_TAG v0.9.7
-)
-FetchContent_MakeAvailable(libjsonc boost_pfr magic_enum)
+FetchContent_MakeAvailable(libjsonc boost_pfr)
 
 if(NOT JSONC_MAX_PARSE_DEPTH STREQUAL "")
     target_compile_definitions(reflection INTERFACE "$<INSTALL_INTERFACE:JSONC_MAX_PARSE_DEPTH=${JSONC_MAX_PARSE_DEPTH}>")
-endif()
-
-if(TARGET magic_enum::magic_enum)
-    target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:magic_enum::magic_enum>)
 endif()
 
 if(TARGET boost_pfr)
@@ -87,10 +78,6 @@ elseif(TARGET Boost::pfr)
 endif()
 
 target_link_libraries(reflection INTERFACE $<BUILD_INTERFACE:libjsonc::libjsonc>)
-
-if(NOT TARGET magic_enum::magic_enum)
-    message(FATAL_ERROR "magic_enum fetch failed or target is unavailable.")
-endif()
 
 if(NOT TARGET boost_pfr AND NOT TARGET Boost::pfr)
     message(FATAL_ERROR "boost_pfr fetch failed or target is unavailable.")
@@ -144,10 +131,6 @@ install(DIRECTORY "${libjsonc_SOURCE_DIR}/include/sculk/jsonc"
 install(DIRECTORY "${boost_pfr_SOURCE_DIR}/include/boost"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps"
 )
-install(DIRECTORY "${magic_enum_SOURCE_DIR}/include/magic_enum"
-    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps"
-)
-
 if(JSONC_USE_TSL_ORDERED_MAP)
     target_compile_definitions(reflection INTERFACE $<INSTALL_INTERFACE:JSONC_USE_TSL_ORDERED_MAP>)
     install(DIRECTORY "${tsl_ordered_map_SOURCE_DIR}/include/tsl"
@@ -157,7 +140,6 @@ endif()
 
 install(FILES "${libjsonc_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME libjsonc.txt)
 install(FILES "${boost_pfr_SOURCE_DIR}/LICENSE_1_0.txt" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME boost-pfr.txt)
-install(FILES "${magic_enum_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME magic-enum.txt)
 
 if(JSONC_USE_TSL_ORDERED_MAP)
     install(FILES "${tsl_ordered_map_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME tsl-ordered-map.txt)

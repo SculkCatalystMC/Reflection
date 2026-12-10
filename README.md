@@ -40,7 +40,6 @@ The repository currently uses:
 
 - `libjsonc` 2.0.0 development commit `3b6553f433b0bde414bf77d156fd59be8d9cf5b0`
 - `boost_pfr` 2.2.0
-- `magic_enum` v0.9.7
 
 In CMake integration, dependencies are pulled with `FetchContent`.
 
@@ -97,6 +96,41 @@ struct serializer<UserId> {
 };
 } // namespace sculk::reflection::jsonc
 ```
+
+## Enum names
+
+Enum names are detected using compiler signatures on MSVC, Clang and GCC. Ordinary enums are scanned from -128 to
+127 by default. Values outside this range serialize as numbers unless explicitly registered; strings with unknown names fail deserialization.
+Automatic detection accepts ASCII identifiers; use explicit entries for other names or compiler limitations.
+Enum aliases with the same value cannot be distinguished automatically.
+
+Customize the range, register explicit names, or enable flags by specializing `enum_traits`:
+
+```cpp
+enum class Color { red = 1000, blue = 1001 };
+template <>
+struct sculk::reflection::enum_traits<Color> : sculk::reflection::enum_defaults {
+    static constexpr int min = 1000;
+    static constexpr int max = 1001;
+};
+
+enum class Permission : unsigned { read = 1, write = 2, both = 3 };
+template <>
+struct sculk::reflection::enum_traits<Permission> : sculk::reflection::enum_defaults {
+    static constexpr bool is_flags = true;
+    static constexpr auto entries = std::array{
+        std::pair{Permission::both, std::string_view{"both"}}
+    };
+};
+```
+
+Explicit entries take precedence; other values are still detected automatically within the scan range. An explicit
+entry replaces an automatically detected entry with the same value or the same name (ignoring ASCII case), so a
+shadowed name or value is not available automatically, even for case-sensitive parsing. Explicit entries must have
+unique values and nonempty, unique names. Flags names may not contain `|`; combined flags use that separator.
+Flags automatically scan individual bits (and zero), not composite values.
+Unrecognized flag bits cannot be represented as names. Case-insensitive matching folds ASCII letters only.
+Existing `magic_enum::customize::enum_range` specializations must be migrated to `enum_traits`.
 
 ## 🔧 CMake Integration
 

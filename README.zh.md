@@ -40,7 +40,6 @@
 
 - `libjsonc` 2.0.0 开发版提交 `3b6553f433b0bde414bf77d156fd59be8d9cf5b0`
 - `boost_pfr` 2.2.0
-- `magic_enum` v0.9.7
 
 在 CMake 集成场景下，依赖通过 `FetchContent` 自动拉取。
 
@@ -97,6 +96,38 @@ struct serializer<UserId> {
 };
 } // namespace sculk::reflection::jsonc
 ```
+
+## 枚举名称
+
+枚举名称通过 MSVC、Clang 和 GCC 的编译器签名提取。普通枚举默认扫描 −128 到 127；未显式注册的范围外值序列化为数字，
+未知名称的字符串反序列化会失败。自动提取支持 ASCII 标识符；其他名称或编译器限制可通过显式注册解决。
+相同值的枚举别名无法自动区分。
+
+通过特化 `enum_traits` 可调整范围、显式注册名称或启用 flags：
+
+```cpp
+enum class Color { red = 1000, blue = 1001 };
+template <>
+struct sculk::reflection::enum_traits<Color> : sculk::reflection::enum_defaults {
+    static constexpr int min = 1000;
+    static constexpr int max = 1001;
+};
+
+enum class Permission : unsigned { read = 1, write = 2, both = 3 };
+template <>
+struct sculk::reflection::enum_traits<Permission> : sculk::reflection::enum_defaults {
+    static constexpr bool is_flags = true;
+    static constexpr auto entries = std::array{
+        std::pair{Permission::both, std::string_view{"both"}}
+    };
+};
+```
+
+显式注册优先，其他值仍在扫描范围内自动识别。显式项会覆盖值相同或名称相同（忽略 ASCII 大小写）的自动项；
+被覆盖的名称或值不再自动识别，即使开启大小写敏感匹配也是如此。显式项的值和名称均不可重复，名称不可为空。
+flags 名称不能包含 `|`，组合值使用该符号分隔；flags 自动扫描单独的位和零值，不扫描组合值。
+含未知位的 flags 无法表示为名称。不区分大小写的匹配仅折叠 ASCII 字母。
+原有的 `magic_enum::customize::enum_range` 特化需要迁移到 `enum_traits`。
 
 ## 🔧 CMake 集成
 

@@ -44,6 +44,67 @@ struct serializer<ThrowingNumber> {
 } // namespace sculk::reflection::jsonc
 
 enum class Choice { first, second };
+enum Unscoped { unscoped_zero, unscoped_one };
+enum class Bounds { below = -129, low = -128, high = 127, above = 128 };
+enum class CharEnum : char { letter = 65 };
+enum class BoolEnum : bool { no = false, yes = true };
+enum class Extended { named = 1000, value = 1001 };
+enum class Wide : std::uint64_t { big = 1ULL << 63 };
+enum class Flags : std::uint64_t { none = 0, read = 1, write = 2, high = 1ULL << 63 };
+enum class SignedFlags : int { low = 1, high = std::numeric_limits<int>::min() };
+enum class TinyFlags : unsigned char { low = 1, high = 128 };
+enum class Named { large = 5000, other = -9000 };
+enum class Overlay { first = 0, second = 1, third = 2, outside = 1000 };
+enum class PartialFlags : unsigned { read = 1, write = 2, execute = 4, both = 3 };
+
+template <>
+struct sculk::reflection::enum_traits<Extended> : sculk::reflection::enum_defaults {
+    static constexpr int  min     = 1000;
+    static constexpr int  max     = 1002;
+    static constexpr auto entries = std::array{
+        std::pair{Extended::named, std::string_view{"custom_name"}}
+    };
+};
+template <>
+struct sculk::reflection::enum_traits<Wide> : sculk::reflection::enum_defaults {
+    static constexpr auto entries = std::array{
+        std::pair{Wide::big, std::string_view{"big"}}
+    };
+};
+template <>
+struct sculk::reflection::enum_traits<Flags> : sculk::reflection::enum_defaults {
+    static constexpr bool is_flags = true;
+};
+template <>
+struct sculk::reflection::enum_traits<SignedFlags> : sculk::reflection::enum_defaults {
+    static constexpr bool is_flags = true;
+};
+template <>
+struct sculk::reflection::enum_traits<TinyFlags> : sculk::reflection::enum_defaults {
+    static constexpr bool is_flags = true;
+};
+template <>
+struct sculk::reflection::enum_traits<Named> : sculk::reflection::enum_defaults {
+    static constexpr auto entries = std::array{
+        std::pair{Named::large, std::string_view{"large"}},
+        std::pair{Named::other, std::string_view{"other"}}
+    };
+};
+template <>
+struct sculk::reflection::enum_traits<Overlay> : sculk::reflection::enum_defaults {
+    static constexpr auto entries = std::array{
+        std::pair{Overlay::first,   std::string_view{"custom"}},
+        std::pair{Overlay::outside, std::string_view{"SECOND"}}
+    };
+};
+template <>
+struct sculk::reflection::enum_traits<PartialFlags> : sculk::reflection::enum_defaults {
+    static constexpr bool is_flags = true;
+    static constexpr auto entries  = std::array{
+        std::pair{PartialFlags::read, std::string_view{"r"}   },
+        std::pair{PartialFlags::both, std::string_view{"both"}}
+    };
+};
 struct Settings {
     r::annotated<int, "comment">            count{5};
     r::renamed<std::string, "display-name"> name{"example"};
@@ -87,6 +148,7 @@ static_assert((r::fixed_string{"ab"} + r::fixed_string{"cd"}).view() == "abcd");
 static_assert(std::is_convertible_v<int, r::annotated<int>>);
 static_assert(std::is_convertible_v<int, r::ranged<int>>);
 static_assert(std::is_convertible_v<r::annotated<int>, int>);
+static_assert(r::string_utils::str_to_enum<Choice>("SECOND") == Choice::second);
 
 namespace {
 int failures = 0;
@@ -268,6 +330,117 @@ void utility_tests() {
     CHECK(value.get_comments().size() == 1 && value.get_comments().front() == "second");
 }
 
+void enum_tests() {
+    using namespace r::string_utils;
+    CHECK(str_to_enum<Choice>("SECOND") == Choice::second);
+    CHECK(!str_to_enum<Choice>("SECOND", true));
+    CHECK(str_to_enum<Unscoped>("unscoped_one") == unscoped_one);
+    CHECK(enum_to_str(Bounds::low) == "low");
+    CHECK(enum_to_str(Bounds::high) == "high");
+    CHECK(!enum_to_str(Bounds::below));
+    CHECK(!str_to_enum<Bounds>("above"));
+    CHECK((str_to_enum<Bounds, true>("128") == Bounds::above));
+    CHECK((enum_to_str<Bounds, true>(Bounds::below) == "-129"));
+    CHECK(str_to_enum<CharEnum>("letter") == CharEnum::letter);
+    CHECK(str_to_enum<BoolEnum>("yes") == BoolEnum::yes);
+    CHECK((str_to_enum<BoolEnum, true>("1") == BoolEnum::yes));
+    CHECK((!str_to_enum<BoolEnum, true>("2")));
+    CHECK(str_to_enum<Extended>("value") == Extended::value);
+    CHECK(enum_to_str(Extended::value) == "value");
+    CHECK(str_to_enum<Extended>("custom_name") == Extended::named);
+    CHECK(str_to_enum<Wide>("big") == Wide::big);
+    CHECK(enum_to_str(Named::other) == "other");
+    CHECK(str_to_enum<Named>("large") == Named::large);
+    CHECK(enum_to_str(Overlay::first) == "custom");
+    CHECK(str_to_enum<Overlay>("custom") == Overlay::first);
+    CHECK(!str_to_enum<Overlay>("first"));
+    CHECK(enum_to_str(Overlay::third) == "third");
+    CHECK(str_to_enum<Overlay>("third") == Overlay::third);
+    CHECK(enum_to_str(Overlay::outside) == "SECOND");
+    CHECK(str_to_enum<Overlay>("second") == Overlay::outside);
+    CHECK(!str_to_enum<Overlay>("second", true));
+    CHECK(!enum_to_str(Overlay::second));
+
+    CHECK(enum_to_str(PartialFlags::both) == "both");
+    CHECK(str_to_enum<PartialFlags>("both") == PartialFlags::both);
+    CHECK(enum_to_str(PartialFlags::write) == "write");
+    CHECK(str_to_enum<PartialFlags>("write") == PartialFlags::write);
+    CHECK(!str_to_enum<PartialFlags>("read"));
+    auto partial = static_cast<PartialFlags>(5);
+    CHECK(enum_to_str(partial) == "r|execute");
+    CHECK(str_to_enum<PartialFlags>("r|execute") == partial);
+    CHECK(!str_to_enum<PartialFlags>("r|"));
+    auto explicit_json = j::serialize(PartialFlags::both);
+    CHECK(explicit_json);
+    if (explicit_json) {
+        auto text = explicit_json->get<std::string>();
+        CHECK(text && *text == "both");
+        PartialFlags decoded{};
+        CHECK(j::deserialize(decoded, *explicit_json));
+        CHECK(decoded == PartialFlags::both);
+    }
+    auto automatic_json = j::serialize(Overlay::third);
+    CHECK(automatic_json);
+    if (automatic_json) {
+        auto text = automatic_json->get<std::string>();
+        CHECK(text && *text == "third");
+        Overlay decoded{};
+        CHECK(j::deserialize(decoded, *automatic_json));
+        CHECK(decoded == Overlay::third);
+    }
+
+    auto combined = static_cast<Flags>(static_cast<std::uint64_t>(Flags::read) | static_cast<std::uint64_t>(Flags::high));
+    CHECK(enum_to_str(combined) == "read|high");
+    CHECK(str_to_enum<Flags>("READ|High") == combined);
+    CHECK(!str_to_enum<Flags>("read|missing"));
+    CHECK(!str_to_enum<Flags>("read|"));
+    CHECK(!str_to_enum<Flags>("|read"));
+    CHECK(!enum_to_str(static_cast<Flags>(4)));
+    CHECK(enum_to_str(Flags::none) == "none");
+    CHECK(enum_to_str(SignedFlags::high) == "high");
+    CHECK(str_to_enum<SignedFlags>("high") == SignedFlags::high);
+    auto tiny = static_cast<TinyFlags>(129);
+    CHECK(enum_to_str(tiny) == "low|high");
+    CHECK(str_to_enum<TinyFlags>("low|high") == tiny);
+
+    auto serialized = j::serialize(combined);
+    CHECK(serialized.has_value());
+    if (serialized) {
+        auto text = serialized->get<std::string>();
+        CHECK(text && *text == "read|high");
+        Flags decoded{};
+        CHECK(j::deserialize(decoded, *serialized));
+        CHECK(decoded == combined);
+    }
+
+    auto unknown = j::serialize(Bounds::above);
+    CHECK(unknown.has_value());
+    if (unknown) {
+        CHECK(unknown->is_number_integer());
+        Bounds decoded{};
+        CHECK(j::deserialize(decoded, *unknown));
+        CHECK(decoded == Bounds::above);
+    }
+    auto invalid_name = sculk::jsonc::ordered_jsonc::parse_full("\"above\"");
+    CHECK(invalid_name.has_value());
+    if (invalid_name) {
+        Bounds decoded{};
+        CHECK(!j::deserialize(decoded, *invalid_name));
+    }
+
+    std::map<Named, int> values{
+        {Named::large,              1},
+        {static_cast<Named>(12345), 2}
+    };
+    auto object = j::serialize(values);
+    CHECK(object.has_value());
+    if (object) {
+        std::map<Named, int> decoded;
+        CHECK(j::deserialize(decoded, *object));
+        CHECK(decoded == values);
+    }
+}
+
 void files() {
     const std::filesystem::path path = "reflection-test-config.jsonc";
     std::error_code             ec;
@@ -337,6 +510,7 @@ int test_jsonc() {
     merge_integration<false, false>();
     errors();
     utility_tests();
+    enum_tests();
     files();
     return failures ? 1 : 0;
 }
