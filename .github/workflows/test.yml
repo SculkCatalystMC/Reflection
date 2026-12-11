@@ -62,7 +62,11 @@ jobs:
               cmake --build "build-$compiler-$backend" --config Release --parallel 2
               if ! ctest --test-dir "build-$compiler-$backend" -C Release --output-on-failure --no-tests=error; then
                 if [ "$RUNNER_OS" = macOS ]; then
-                  lldb --batch -o run -o "thread backtrace all" -- "build-$compiler-$backend/reflection_tests" || true
+                  executable="build-$compiler-$backend/reflection_tests"
+                  otool -l "$executable" | grep -A 4 LC_MAIN || true
+                  nm -nm "$executable" | grep -E ' _main$| _mh_execute_header$' || true
+                  lldb --batch -o run -k "thread backtrace all" -k "register read pc lr sp" \
+                    -k 'image lookup -a $lr' -- "$executable" || true
                 fi
                 exit 1
               fi
