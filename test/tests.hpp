@@ -8,3 +8,4 @@
 #pragma once
 
 int test_jsonc();
+int test_json();

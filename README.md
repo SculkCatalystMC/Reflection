@@ -6,7 +6,7 @@
 
 A C++23 header-only reflection library for strongly typed data mapping and metaprogramming-friendly workflows.
 
-The current built-in backend provides JSON and JSON with Comments (JSONC) support, while the core reflection model is designed to support broader backends.
+The core has no format backend enabled by default. Optional JSONC and strict JSON backends can be enabled independently.
 
 It is designed for config-centric workflows where a C++ struct is the single source of truth:
 
@@ -31,6 +31,8 @@ It is designed for config-centric workflows where a C++ struct is the single sou
 ## 📁 Project Layout
 
 - `include/`: public headers
+- `include/sculk/reflection/json/reflection.hpp`: JSON public API; `json/detail/` contains its implementation
+- `include/sculk/reflection/jsonc/reflection.hpp`: JSONC public API; `jsonc/detail/` contains its implementation
 - `test/`: examples and tests
 - `CMakeLists.txt`: CMake build entry
 
@@ -39,8 +41,10 @@ It is designed for config-centric workflows where a C++ struct is the single sou
 The repository currently uses:
 
 - `libjsonc` 2.0.0 development commit `4e11506ea6dabbeca8d83c8a61b57a381de28caf`
+- Glaze 9.1.0 commit `43b175e7446862b84ed07b2e5f5138433777680e` (JSON backend)
 
-In CMake integration, dependencies are pulled with `FetchContent`.
+`REFLECTION_ENABLE_JSONC=ON` fetches libjsonc; `REFLECTION_ENABLE_JSON=ON` fetches Glaze. Neither is needed by the core.
+The Glaze backend requires CMake 3.31+, GCC 13+, Clang 19+, MSVC 14.50+ (VS 2026), or a current Apple Clang.
 
 Aggregate field reflection requires MSVC, Clang, or GCC and supports up to 100 fields. It is intended for simple
 aggregates without base classes, C arrays, reference fields, bit-fields, or unions. Field name extraction requires a
@@ -84,6 +88,11 @@ int main() {
     if (!saved) { return 1; }
 }
 ```
+
+For JSONC, `serialize<true>(value)` and `save_file<true>(value, path)` sort object keys.
+`load_file<true>(value, path)` uses sorted objects and writes sorted keys if its rewrite policy rewrites the file.
+The default `SortKeys = false` preserves insertion order. The second template argument, `AllowComments`,
+controls comment support.
 
 ## 🛠️ Custom Serialization
 
@@ -143,6 +152,7 @@ Existing `magic_enum::customize::enum_range` specializations must be migrated to
 ```cmake
 include(FetchContent)
 
+set(REFLECTION_ENABLE_JSONC ON CACHE BOOL "Enable JSONC reflection")
 FetchContent_Declare(
     reflection
     GIT_REPOSITORY https://github.com/SculkCatalystMC/Reflection.git
@@ -151,8 +161,48 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(reflection)
 
 add_executable(app main.cpp)
-target_link_libraries(app PRIVATE reflection::reflection)
+target_link_libraries(app PRIVATE reflection::jsonc)
 ```
+
+For pure JSON, set `REFLECTION_ENABLE_JSON` instead and link `reflection::json`. Both options can be enabled together.
+
+### Pure JSON
+
+```cpp
+#include "sculk/reflection/json/reflection.hpp"
+
+struct Item {
+    sculk::reflection::renamed<int, "item-id"> id{};
+    std::string name;
+};
+
+int main() {
+    auto item = sculk::reflection::json::parse<Item>(R"({"item-id":42,"name":"example"})");
+    if (!item) return 1;
+    auto json = sculk::reflection::json::serialize(*item);
+    if (!json) return 1;
+}
+```
+
+`deserialize(value, text)` reads into an existing object; `serialize(value, buffer)` reuses a string buffer.
+`load_file` and `save_file` use the common file utilities and process the complete file in memory. All return
+`std::expected`. Failed reads can partially modify an object; failed writes can modify the output buffer.
+JSON rejects comments, trailing commas, trailing content, invalid UTF-8 and non-finite floating-point values.
+Unknown object fields are errors; absent fields retain their existing values. Duplicate keys in maps are errors.
+When reading into an existing vector, elements are reused; omitted fields in those elements retain their previous values.
+
+By default, serialization writes aggregate fields in declaration order and maps in container iteration order.
+Use `serialize<true>(value)`, `serialize<true>(value, buffer)`, or `save_file<true>(value, path)` to sort keys
+recursively in every object, including maps. Keys are sorted lexicographically by their unescaped UTF-8 bytes;
+array order is unchanged. Aggregate field order is computed at compile time, while map sorting allocates temporary
+storage and takes O(n log n) time. This is not a canonical JSON format.
+
+The JSON backend directly reads and writes JSON without a JSONC DOM. It supports primitives, strings, enums,
+ordinary aggregates, `renamed`, `std::vector`, `std::array`, `std::optional`, string-keyed `std::map` and
+`std::unordered_map`, `std::tuple`, and `std::pair`, including nested combinations. Enums use `enum_traits`.
+Unsupported types (including `annotated`, `dispatcher`, `ranged`, `std::variant`, and stored `std::string_view`)
+fail at compile time. Reflected types must meet the aggregate restrictions above; container elements and
+`parse<T>` results must be default constructible.
 
 ## ⚙️ Common Options
 
@@ -189,10 +239,10 @@ field fails; sequence and map values are committed only after successful convers
 
 ## 🧪 Build
 
-Tests are disabled by default; enable them explicitly when running the test suite:
+Tests are disabled by default; enable JSONC as well to run its test suite:
 
 ```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFLECTION_BUILD_TESTS=ON
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFLECTION_BUILD_TESTS=ON -DREFLECTION_ENABLE_JSONC=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
@@ -200,8 +250,9 @@ ctest --test-dir build --output-on-failure
 Existing build directories retain cached options; set `REFLECTION_BUILD_TESTS=OFF` to disable tests there.
 GitHub Actions runs the tests on Linux (GCC and Clang), macOS (Apple Clang), and Windows (MSVC).
 
-`cmake --install build --prefix <prefix>` installs the headers, their pinned dependencies and CMake package. Use
-`find_package(reflection CONFIG REQUIRED)` and link `reflection::reflection`.
+`cmake --install build --prefix <prefix>` installs the headers, enabled backend dependencies and CMake package. Use
+`find_package(reflection CONFIG REQUIRED)` and link `reflection::reflection` for the core, `reflection::jsonc` for
+JSONC, or `reflection::json` for JSON, if the corresponding backend was enabled during installation.
 
 ## 📜 License
 

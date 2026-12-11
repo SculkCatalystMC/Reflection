@@ -138,6 +138,15 @@ struct Two {
     int first{};
     int second{};
 };
+struct JsoncSortNested {
+    int zz{2};
+    int aa{1};
+};
+struct JsoncSortConfig {
+    int             z{2};
+    JsoncSortNested nested{};
+    int             a{1};
+};
 struct PatchInner {
     int x{1};
     int y{2};
@@ -222,7 +231,7 @@ void round_trip() {
     auto text = encoded->dump();
     CHECK(text.has_value());
     if (!text) { return; }
-    using J     = j::detail::basic_jsonc<O, A>;
+    using J     = j::detail::basic_jsonc<!O, A>;
     auto parsed = J::parse_full(*text);
     CHECK(parsed.has_value());
     if (!parsed) { return; }
@@ -235,6 +244,8 @@ void round_trip() {
         std::cerr << decoded.error() << '\n';
         return;
     }
+    Settings inferred;
+    CHECK(j::deserialize(inferred, *parsed));
     CHECK(*result.count == 5);
     CHECK(*result.name == "example");
     CHECK(result.values == input.values);
@@ -261,7 +272,7 @@ void round_trip() {
 
 template <bool O, bool A>
 void nested_round_trip() {
-    using J = j::detail::basic_jsonc<O, A>;
+    using J = j::detail::basic_jsonc<!O, A>;
     NestedConfig input;
     *input.primary.host     = "primary";
     *input.primary.priority = 7;
@@ -336,6 +347,60 @@ void nested_round_trip() {
     }
 }
 
+void sort_key_options() {
+    JsoncSortConfig input;
+    auto            defaults                = j::serialize(input);
+    auto            unsorted                = j::serialize<false>(input);
+    auto            sorted                  = j::serialize<true>(input);
+    auto            sorted_without_comments = j::serialize<true, false>(input);
+    CHECK(defaults && unsorted && sorted && sorted_without_comments);
+    if (!defaults || !unsorted || !sorted || !sorted_without_comments) { return; }
+    auto default_text     = defaults->dump(-1);
+    auto unsorted_text    = unsorted->dump(-1);
+    auto sorted_text      = sorted->dump(-1);
+    auto no_comments_text = sorted_without_comments->dump(-1);
+    CHECK(default_text && *default_text == R"({"z":2,"nested":{"zz":2,"aa":1},"a":1})");
+    CHECK(unsorted_text && default_text && *unsorted_text == *default_text);
+    CHECK(sorted_text && *sorted_text == R"({"a":1,"nested":{"aa":1,"zz":2},"z":2})");
+    CHECK(no_comments_text && sorted_text && *no_comments_text == *sorted_text);
+
+    JsoncSortConfig inferred;
+    JsoncSortConfig explicit_order;
+    auto            formatter = [](std::string_view name) { return name; };
+    CHECK(j::deserialize(inferred, *sorted));
+    CHECK(j::deserialize(inferred, *sorted, formatter));
+    CHECK(j::deserialize<true>(explicit_order, *sorted));
+    CHECK(j::deserialize<true>(explicit_order, *sorted, formatter));
+    CHECK(j::deserialize<false>(explicit_order, *unsorted));
+    CHECK((j::deserialize<true, false>(explicit_order, *sorted_without_comments)));
+    CHECK(j::deserialize<true>(explicit_order, *sorted_without_comments));
+    CHECK(j::deserialize(inferred, *sorted_without_comments));
+    auto formatted = j::serialize<true>(input, formatter);
+    CHECK(formatted);
+    if (formatted) {
+        auto formatted_text = formatted->dump(-1);
+        CHECK(formatted_text && sorted_text && *formatted_text == *sorted_text);
+    }
+
+    const std::filesystem::path path = "reflection-test-sort.jsonc";
+    CHECK(!std::filesystem::exists(path));
+    if (std::filesystem::exists(path)) { return; }
+    j::options opts;
+    opts.indent = -1;
+    CHECK((j::save_file<true, false>(input, path, opts)));
+    auto file = r::file_utils::read_file(path);
+    CHECK(file && *file && sorted_text && **file == *sorted_text);
+    JsoncSortConfig loaded;
+    CHECK((j::load_file<true, false>(loaded, path, opts)));
+    CHECK(loaded.z == input.z && loaded.nested.zz == input.nested.zz && loaded.a == input.a);
+    CHECK((j::load_file<false, false>(loaded, path, opts)));
+    file = r::file_utils::read_file(path);
+    CHECK(file && *file && default_text && **file == *default_text);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    CHECK(!ec);
+}
+
 void nested_options() {
     using J = sculk::jsonc::ordered_jsonc;
     NestedConfig input;
@@ -363,7 +428,7 @@ void nested_options() {
 
 template <bool O, bool A>
 void merge_integration() {
-    using J             = j::detail::basic_jsonc<O, A>;
+    using J             = j::detail::basic_jsonc<!O, A>;
     auto encoded        = j::serialize<O, A>(PatchSettings{});
     auto patch          = J::parse_full(R"({"nested":{"x":null,"y":9},"values":[3],"optional":null})");
     auto expected_patch = J::parse_full(R"({"nested":{"y":9},"values":[3]})");
@@ -725,6 +790,7 @@ int test_jsonc() {
     nested_round_trip<false, true>();
     nested_round_trip<false, false>();
     nested_options();
+    sort_key_options();
     merge_integration<true, true>();
     merge_integration<true, false>();
     merge_integration<false, true>();

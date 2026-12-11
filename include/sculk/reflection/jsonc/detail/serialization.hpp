@@ -181,15 +181,4 @@ std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const 
 }
 
 } // namespace detail
-
-template <bool IsOrdered = true, bool AllowComments = true, typename T, concepts::is_key_formatter F>
-[[nodiscard]] auto serialize(const T& t, F&& formatter, const options& opts = {})
-    -> std::expected<detail::basic_jsonc<IsOrdered, AllowComments>, std::string> {
-    return detail::serialize_value<IsOrdered, AllowComments>(t, opts, formatter);
-}
-
-template <bool IsOrdered = true, bool AllowComments = true, typename T>
-[[nodiscard]] auto serialize(const T& t, const options& opts = {}) -> std::expected<detail::basic_jsonc<IsOrdered, AllowComments>, std::string> {
-    return serialize<IsOrdered, AllowComments>(t, builtin_key_formatter::default_key_formatter, opts);
-}
 } // namespace sculk::reflection::jsonc

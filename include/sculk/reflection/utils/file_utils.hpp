@@ -17,6 +17,13 @@
 
 namespace sculk::reflection::file_utils {
 
+/**
+ * @brief Read an entire file as binary bytes.
+ * @param path File path to inspect and read.
+ * @return File contents, an empty optional if the file does not exist, or an
+ * error message if the path cannot be inspected or the file cannot be read.
+ * @note Allocation and filesystem exceptions not represented by error codes propagate.
+ */
 inline std::expected<std::optional<std::string>, std::string> read_file(const std::filesystem::path& path) {
     std::error_code ec{};
     const bool      exists = std::filesystem::exists(path, ec);
@@ -34,6 +41,15 @@ inline std::expected<std::optional<std::string>, std::string> read_file(const st
     return std::optional<std::string>{std::move(content)};
 }
 
+/**
+ * @brief Write bytes through a temporary directory alongside the destination.
+ * @param path Destination file; missing parent directories are created.
+ * @param content Complete byte sequence to write.
+ * @return Success, or an error message for directory creation, writing, rename
+ * or temporary-file cleanup failure.
+ * @note Replacement depends on platform filesystem rename semantics. A cleanup
+ * error can be reported after the destination has already been replaced.
+ */
 inline std::expected<void, std::string> write_file(const std::filesystem::path& path, std::string_view content) {
     std::error_code ec{};
     const auto      parent = path.parent_path();

@@ -327,15 +327,4 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
 }
 
 } // namespace detail
-
-template <bool IsOrdered = true, bool AllowComments = true, typename T, concepts::is_key_formatter F>
-[[nodiscard]] std::expected<void, std::string>
-deserialize(T& t, const detail::basic_jsonc<IsOrdered, AllowComments>& j, F&& formatter, const options& opts = {}) {
-    return detail::deserialize_value(t, j, opts, formatter);
-}
-
-template <bool IsOrdered = true, bool AllowComments = true, typename T>
-[[nodiscard]] std::expected<void, std::string> deserialize(T& t, const detail::basic_jsonc<IsOrdered, AllowComments>& j, const options& opts = {}) {
-    return deserialize<IsOrdered, AllowComments>(t, j, builtin_key_formatter::default_key_formatter, opts);
-}
 } // namespace sculk::reflection::jsonc

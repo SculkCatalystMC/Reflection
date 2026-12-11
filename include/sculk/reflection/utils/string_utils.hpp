@@ -19,6 +19,15 @@ namespace sculk::reflection {
 
 namespace string_utils {
 
+/**
+ * @brief Convert a complete numeric string to an arithmetic value.
+ * @tparam T Arithmetic destination type other than bool.
+ * @param sv Text to parse.
+ * @return The converted value, or std::nullopt on a reported conversion error,
+ * range error or unconsumed input.
+ * @note Floating-point parsing on older macOS targets uses the C library and
+ * can accept an empty input as zero.
+ */
 template <typename T>
     requires(std::is_arithmetic_v<T> && !std::same_as<T, bool>)
 constexpr std::optional<T> str_to_num(std::string_view sv) {
@@ -53,6 +62,16 @@ constexpr std::optional<T> str_to_num(std::string_view sv) {
 #endif
 }
 
+/**
+ * @brief Resolve an enum name, optionally accepting an underlying integer.
+ * @tparam T Enum type.
+ * @tparam IntCast Whether to accept a representable numeric value as a fallback.
+ * @param sv Name, flags expression or optional numeric text.
+ * @param case_sensitive Whether names must match case exactly; insensitive
+ * matching folds ASCII letters.
+ * @return The enum value, or std::nullopt if it cannot be resolved.
+ * @note Names and flags follow enum_traits<T>.
+ */
 template <reflection::concepts::is_enum T, bool IntCast = false>
 constexpr std::optional<T> str_to_enum(std::string_view sv, bool case_sensitive = false) {
     using RT = std::remove_cvref_t<T>;
@@ -68,6 +87,13 @@ constexpr std::optional<T> str_to_enum(std::string_view sv, bool case_sensitive 
     return std::nullopt;
 }
 
+/**
+ * @brief Format an enum value using its registered or discovered name.
+ * @tparam T Enum type.
+ * @tparam IntCast Whether to fall back to the underlying numeric value.
+ * @param val Value to format.
+ * @return Its name or flags expression, a numeric fallback, or std::nullopt.
+ */
 template <reflection::concepts::is_enum T, bool IntCast = false>
 constexpr std::optional<std::string> enum_to_str(T val) {
     if (auto name = enum_detail::to_name(val)) { return name; }
@@ -78,11 +104,30 @@ constexpr std::optional<std::string> enum_to_str(T val) {
     }
 }
 
+/// @brief Test whether a character is an ASCII uppercase letter.
+/// @param c Character to inspect.
+/// @return True for 'A' through 'Z'.
 constexpr bool is_upper(char c) { return c >= 'A' && c <= 'Z'; }
+/// @brief Test whether a character is an ASCII lowercase letter.
+/// @param c Character to inspect.
+/// @return True for 'a' through 'z'.
 constexpr bool is_lower(char c) { return c >= 'a' && c <= 'z'; }
+/// @brief Convert an ASCII lowercase letter to uppercase.
+/// @param c Character to convert.
+/// @return The converted character, or c if it is not ASCII lowercase.
 constexpr char to_upper(char c) { return is_lower(c) ? static_cast<char>(c - ('a' - 'A')) : c; }
+/// @brief Convert an ASCII uppercase letter to lowercase.
+/// @param c Character to convert.
+/// @return The converted character, or c if it is not ASCII uppercase.
 constexpr char to_lower(char c) { return is_upper(c) ? static_cast<char>(c + ('a' - 'A')) : c; }
 
+/**
+ * @brief Convert word boundaries and separators to a lowercase separated name.
+ * @param s Input name.
+ * @param split Separator to use, defaulting to '-'.
+ * @return The converted name.
+ * @note Character classification follows the active C locale and operates on bytes.
+ */
 constexpr std::string to_snake_case(std::string_view s, char split = '-') {
     std::string r{};
     for (size_t i = 0; i < s.size(); ++i) {
@@ -99,6 +144,9 @@ constexpr std::string to_snake_case(std::string_view s, char split = '-') {
     return r;
 }
 
+/// @brief Convert separator-delimited words to PascalCase.
+/// @param s Input name; underscores, hyphens and spaces delimit words.
+/// @return The converted name using C-locale byte-wise case conversion.
 constexpr std::string to_pascal_case(std::string_view s) {
     std::string r;
     bool        new_word = true;
@@ -115,12 +163,18 @@ constexpr std::string to_pascal_case(std::string_view s) {
     return r;
 }
 
+/// @brief Convert separator-delimited words to camelCase.
+/// @param s Input name; underscores, hyphens and spaces delimit words.
+/// @return The converted name using C-locale byte-wise case conversion.
 constexpr std::string to_camel_case(std::string_view s) {
     std::string r = to_pascal_case(s);
     if (!r.empty()) { r[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(r[0]))); }
     return r;
 }
 
+/// @brief Convert each byte to uppercase using the active C locale.
+/// @param s Input text.
+/// @return The converted string.
 constexpr std::string to_upper_case(std::string_view s) {
     std::string r;
     r.reserve(s.size());
@@ -128,6 +182,9 @@ constexpr std::string to_upper_case(std::string_view s) {
     return r;
 }
 
+/// @brief Convert each byte to lowercase using the active C locale.
+/// @param s Input text.
+/// @return The converted string.
 constexpr std::string to_lower_case(std::string_view s) {
     std::string r;
     r.reserve(s.size());
@@ -139,10 +196,15 @@ constexpr std::string to_lower_case(std::string_view s) {
 
 namespace builtin_key_formatter {
 
+/// @brief Field-name formatter that leaves names unchanged.
 constexpr auto default_key_formatter = [](std::string_view sv) -> std::string_view { return sv; };
-constexpr auto snake_case_formatter  = [](std::string_view sv) -> std::string { return string_utils::to_snake_case(sv); };
+/// @brief Field-name formatter producing lowercase hyphen-separated names.
+constexpr auto snake_case_formatter = [](std::string_view sv) -> std::string { return string_utils::to_snake_case(sv); };
+/// @brief Field-name formatter producing PascalCase names.
 constexpr auto pascal_case_formatter = [](std::string_view sv) -> std::string { return string_utils::to_pascal_case(sv); };
-constexpr auto camel_case_formatter  = [](std::string_view sv) -> std::string { return string_utils::to_camel_case(sv); };
+/// @brief Field-name formatter producing camelCase names.
+constexpr auto camel_case_formatter = [](std::string_view sv) -> std::string { return string_utils::to_camel_case(sv); };
+/// @brief Field-name formatter producing uppercase hyphen-separated names.
 constexpr auto upper_case_formatter = [](std::string_view sv) -> std::string { return string_utils::to_upper_case(string_utils::to_snake_case(sv)); };
 
 } // namespace builtin_key_formatter

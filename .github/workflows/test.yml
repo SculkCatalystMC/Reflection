@@ -16,18 +16,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Linux GCC 14
+          - name: Linux GCC 14 and Clang 19
             os: ubuntu-24.04
-            cxx: g++-14
-          - name: Linux Clang 19
-            os: ubuntu-24.04
-            cxx: clang++-19
+            compilers: "g++-14 clang++-19"
           - name: macOS Apple Clang
-            os: macos-15
-            cxx: ""
+            os: macos-26
+            compilers: default
           - name: Windows MSVC
-            os: windows-2022
-            cxx: ""
+            os: windows-2025-vs2026
+            compilers: default
 
     steps:
       - uses: actions/checkout@v6
@@ -36,12 +33,31 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-14 clang-19
-      - name: Configure
+      - name: Test compiler and backend configurations
         shell: bash
         env:
-          CXX: ${{ matrix.cxx }}
-        run: cmake -S . -B build -DREFLECTION_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
-      - name: Build
-        run: cmake --build build --config Release --parallel 2
-      - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+          COMPILERS: ${{ matrix.compilers }}
+        run: |
+          for compiler in $COMPILERS; do
+            if [ "$compiler" = default ]; then
+              unset CXX
+            else
+              export CXX="$compiler"
+            fi
+            for backend in core json jsonc both; do
+              json=OFF
+              jsonc=OFF
+              case "$backend" in
+                json) json=ON ;;
+                jsonc) jsonc=ON ;;
+                both) json=ON; jsonc=ON ;;
+              esac
+              echo "::group::$compiler / $backend"
+              cmake -S . -B "build-$compiler" -DREFLECTION_BUILD_TESTS=ON \
+                -DREFLECTION_ENABLE_JSON="$json" -DREFLECTION_ENABLE_JSONC="$jsonc" \
+                -DCMAKE_BUILD_TYPE=Release
+              cmake --build "build-$compiler" --config Release --parallel 2
+              ctest --test-dir "build-$compiler" -C Release --output-on-failure --no-tests=error
+              echo "::endgroup::"
+            done
+          done

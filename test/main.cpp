@@ -5,11 +5,40 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+#ifdef REFLECTION_TEST_JSONC
 #undef JSONC_USE_EXPECTED
 #include "sculk/reflection/jsonc/detail/jsonc_header.hpp"
 #ifndef JSONC_USE_EXPECTED
 #error "Reflection must enable JSONC_USE_EXPECTED before including libjsonc"
 #endif
+#endif
 #include "tests.hpp"
 
-int main() { return test_jsonc(); }
+#if !defined(REFLECTION_TEST_JSONC) && !defined(REFLECTION_TEST_JSON)
+#include "sculk/reflection/detail/aggregate.hpp"
+
+struct core_test_aggregate {
+    int  number;
+    bool flag;
+};
+
+int test_core() {
+    core_test_aggregate value{42, true};
+    int                 fields = 0;
+    sculk::reflection::detail::aggregate::for_each_field_with_name(value, [&](auto, auto&) { ++fields; });
+    return fields == 2 ? 0 : 1;
+}
+#endif
+
+int main() {
+#ifdef REFLECTION_TEST_JSONC
+    if (int result = test_jsonc()) return result;
+#endif
+#ifdef REFLECTION_TEST_JSON
+    if (int result = test_json()) return result;
+#endif
+#if !defined(REFLECTION_TEST_JSONC) && !defined(REFLECTION_TEST_JSON)
+    if (int result = test_core()) return result;
+#endif
+    return 0;
+}

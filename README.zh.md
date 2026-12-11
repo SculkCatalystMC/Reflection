@@ -6,7 +6,7 @@
 
 一个基于 C++23 的纯头文件反射库，面向强类型数据映射与易于扩展的元编程工作流。
 
-当前内置后端提供 JSON 与 JSON with Comments (JSONC) 支持，核心反射模型可扩展到更广泛的后端。
+核心默认不启用任何格式后端；JSONC 和严格 JSON 后端可分别启用。
 
 它适合以配置为中心的开发方式：
 
@@ -31,6 +31,8 @@
 ## 📁 项目结构
 
 - `include/`: 公共头文件
+- `include/sculk/reflection/json/reflection.hpp`: JSON 公共接口；`json/detail/` 存放内部实现
+- `include/sculk/reflection/jsonc/reflection.hpp`: JSONC 公共接口；`jsonc/detail/` 存放内部实现
 - `test/`: 示例与测试
 - `CMakeLists.txt`: CMake 构建入口
 
@@ -39,8 +41,11 @@
 当前仓库使用：
 
 - `libjsonc` 2.0.0 开发版提交 `4e11506ea6dabbeca8d83c8a61b57a381de28caf`
+- Glaze 9.1.0 提交 `43b175e7446862b84ed07b2e5f5138433777680e`（JSON 后端）
 
-在 CMake 集成场景下，依赖通过 `FetchContent` 自动拉取。
+开启 `REFLECTION_ENABLE_JSONC=ON` 时拉取 libjsonc，开启 `REFLECTION_ENABLE_JSON=ON` 时拉取 Glaze；
+核心目标不依赖任何后端。Glaze 后端要求 CMake 3.31+、GCC 13+、Clang 19+、MSVC 14.50+（VS 2026）
+或较新的 Apple Clang。
 
 聚合字段反射依赖 MSVC、Clang 或 GCC，最多支持 100 个字段，适用于不包含基类、C 数组、引用字段、
 位字段或联合体的简单聚合类型。字段名提取要求类型具有外部链接；局部类型或匿名命名空间中的类型不具备可移植性。
@@ -83,6 +88,10 @@ int main() {
     if (!saved) { return 1; }
 }
 ```
+
+JSONC 可通过 `serialize<true>(value)` 和 `save_file<true>(value, path)` 对对象键排序；
+`load_file<true>(value, path)` 使用排序对象，并在回写策略允许回写时按排序结果写入文件。
+默认 `SortKeys = false` 保留插入顺序。第二个模板参数 `AllowComments` 控制注释支持。
 
 ## 🛠️ 自定义序列化
 
@@ -139,6 +148,7 @@ flags 名称不能包含 `|`，组合值使用该符号分隔；flags 自动扫�
 ```cmake
 include(FetchContent)
 
+set(REFLECTION_ENABLE_JSONC ON CACHE BOOL "Enable JSONC reflection")
 FetchContent_Declare(
     reflection
     GIT_REPOSITORY https://github.com/SculkCatalystMC/Reflection.git
@@ -147,8 +157,46 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(reflection)
 
 add_executable(app main.cpp)
-target_link_libraries(app PRIVATE reflection::reflection)
+target_link_libraries(app PRIVATE reflection::jsonc)
 ```
+
+纯 JSON 使用 `REFLECTION_ENABLE_JSON` 和 `reflection::json`；两个后端可同时启用。
+
+### 纯 JSON
+
+```cpp
+#include "sculk/reflection/json/reflection.hpp"
+
+struct Item {
+    sculk::reflection::renamed<int, "item-id"> id{};
+    std::string name;
+};
+
+int main() {
+    auto item = sculk::reflection::json::parse<Item>(R"({"item-id":42,"name":"example"})");
+    if (!item) return 1;
+    auto json = sculk::reflection::json::serialize(*item);
+    if (!json) return 1;
+}
+```
+
+`deserialize(value, text)` 读取到已有对象，`serialize(value, buffer)` 复用字符串缓冲区。
+`load_file` 和 `save_file` 使用公共文件工具，整个文件会读入内存。所有接口返回 `std::expected`；
+读取失败可能已部分修改对象，写入失败也可能已修改输出缓冲区。
+JSON 不接受注释、尾逗号、尾随内容、无效 UTF-8 或非有限浮点数。未知对象字段报错，缺失字段保持原值；
+映射中的重复键报错。
+读取到已有 vector 时会复用元素；元素中缺失的字段保留原值。
+
+序列化默认按聚合字段声明顺序和映射容器迭代顺序输出。使用 `serialize<true>(value)`、
+`serialize<true>(value, buffer)` 或 `save_file<true>(value, path)` 可递归排序所有对象（包括映射）的键。
+键按转义前的 UTF-8 字节字典序排列，数组顺序不变。聚合字段顺序在编译期计算；映射排序需要临时存储，
+时间复杂度为 O(n log n)。这不是规范化 JSON 格式。
+
+JSON 后端直接读写 JSON，不经过 JSONC DOM。支持基础类型、字符串、枚举、普通聚合、`renamed`、
+`std::vector`、`std::array`、`std::optional`、字符串键的 `std::map` 和 `std::unordered_map`、
+`std::tuple` 及 `std::pair`，支持嵌套组合。枚举遵循 `enum_traits`。
+不支持的类型（包括 `annotated`、`dispatcher`、`ranged`、`std::variant` 和作为字段保存的
+`std::string_view`）会在编译时报错。聚合类型须满足前述限制；容器元素与 `parse<T>` 结果须可默认构造。
 
 ## ⚙️ 常用配置
 
@@ -183,10 +231,10 @@ libjsonc 自身不保证 expected 模式下的分配失败可恢复。
 
 ## 🧪 构建
 
-默认不构建测试；运行测试时需显式启用：
+默认不构建测试；运行 JSONC 测试时还需启用 JSONC 后端：
 
 ```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFLECTION_BUILD_TESTS=ON
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFLECTION_BUILD_TESTS=ON -DREFLECTION_ENABLE_JSONC=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
@@ -194,8 +242,9 @@ ctest --test-dir build --output-on-failure
 已有构建目录会保留缓存选项；在其中设置 `REFLECTION_BUILD_TESTS=OFF` 可关闭测试。
 GitHub Actions 会在 Linux（GCC 和 Clang）、macOS（Apple Clang）和 Windows（MSVC）上运行测试。
 
-`cmake --install build --prefix <prefix>` 会安装头文件、固定版本的依赖及 CMake 包。
-消费工程可使用 `find_package(reflection CONFIG REQUIRED)` 并链接 `reflection::reflection`。
+`cmake --install build --prefix <prefix>` 会安装头文件、已启用后端的依赖及 CMake 包。
+消费工程可使用 `find_package(reflection CONFIG REQUIRED)`，核心链接 `reflection::reflection`，
+安装时启用了对应后端则可链接 `reflection::jsonc` 或 `reflection::json`。
 
 ## 📜 开源协议
 
