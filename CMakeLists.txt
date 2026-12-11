@@ -139,7 +139,7 @@ if(REFLECTION_ENABLE_JSONC)
     FetchContent_Declare(
         libjsonc
         GIT_REPOSITORY https://github.com/SculkCatalystMC/libjsonc.git
-        GIT_TAG 4e11506ea6dabbeca8d83c8a61b57a381de28caf
+        GIT_TAG 0a89aeea2b89307beb24266901d98c3007be5a41
     )
 
     function(reflection_fetch_libjsonc)

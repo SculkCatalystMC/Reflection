@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "sculk/reflection/utils/string_utils.hpp"
 #include "sculk/reflection/yaml/detail/common.hpp"
 
 namespace sculk::reflection::yaml::detail {
@@ -138,10 +139,9 @@ std::expected<T, std::string> parse_number(std::string_view text) {
         if (text == ".nan" || text == ".NaN" || text == ".NAN") return std::numeric_limits<T>::quiet_NaN();
         if (!text.empty() && text.front() == '+') text.remove_prefix(1);
         if (text.empty() || text.find_first_not_of("0123456789+-.eE") != std::string_view::npos) return std::unexpected(error);
-        T value{};
-        auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-        if (ec != std::errc{} || end != text.data() + text.size() || !std::isfinite(value)) return std::unexpected(error);
-        return value;
+        auto value = string_utils::str_to_num<T>(text);
+        if (!value || !std::isfinite(*value)) return std::unexpected(error);
+        return *value;
     }
 }
 

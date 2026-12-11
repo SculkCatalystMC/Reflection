@@ -229,9 +229,10 @@ int test_yaml() {
     auto binary          = y::parse<int>("0b1010_0101");
     auto separated_float = y::parse<double>("1_000.2_5");
     auto binary_float    = y::parse<double>("!!int 0b101");
+    auto wide_float      = y::parse<long double>("1_000.2_5");
     if (!separated || *separated != 1000 || !separated_hex || *separated_hex != 0xcafe || !binary || *binary != 165 || !separated_float
-        || *separated_float != 1000.25 || !binary_float || *binary_float != 5 || y::parse<int>("1__0") || y::parse<int>("0x_10")
-        || y::parse<double>("1_e2"))
+        || *separated_float != 1000.25 || !binary_float || *binary_float != 5 || !wide_float || *wide_float != 1000.25L
+        || y::parse<long double>("1e99999") || y::parse<int>("1__0") || y::parse<int>("0x_10") || y::parse<double>("1_e2"))
         return 80;
     auto bool_stream = y::serialize_all(std::vector<bool>{true, false});
     auto bool_documents =

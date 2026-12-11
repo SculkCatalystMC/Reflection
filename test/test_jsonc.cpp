@@ -548,7 +548,12 @@ void merge_integration() {
 }
 
 void errors() {
-    using J             = sculk::jsonc::ordered_jsonc;
+    using J         = sculk::jsonc::ordered_jsonc;
+    auto wide_float = r::string_utils::str_to_num<long double>("1.25");
+    CHECK(wide_float && *wide_float == 1.25L);
+    CHECK(!r::string_utils::str_to_num<long double>(""));
+    CHECK(!r::string_utils::str_to_num<long double>("1.25x"));
+    CHECK(!r::string_utils::str_to_num<long double>("1e99999"));
     auto invalid_number = j::serialize(NumberText{"not a number"});
     CHECK(!invalid_number);
     CHECK(!j::serialize(std::numeric_limits<double>::infinity()));

@@ -8,12 +8,10 @@
 #pragma once
 #include "sculk/reflection/detail/concepts.hpp"
 #include "sculk/reflection/detail/enum.hpp"
-#include <charconv>
-#include <limits>
-#if defined(__APPLE__) && (!defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) || __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 260000)
 #include <cerrno>
+#include <charconv>
 #include <cstdlib>
-#endif
+#include <limits>
 
 namespace sculk::reflection {
 
@@ -25,14 +23,18 @@ namespace string_utils {
  * @param sv Text to parse.
  * @return The converted value, or std::nullopt on a reported conversion error,
  * range error or unconsumed input.
- * @note Floating-point parsing on older macOS targets uses the C library and
- * can accept an empty input as zero.
+ * @note Floating-point parsing uses the C library when from_chars is unavailable;
+ * that fallback follows the active C locale.
  */
 template <typename T>
     requires(std::is_arithmetic_v<T> && !std::same_as<T, bool>)
 constexpr std::optional<T> str_to_num(std::string_view sv) {
 #if defined(__APPLE__) && (!defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) || __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 260000)
-    if constexpr (std::is_floating_point_v<T>) {
+    constexpr bool use_c_floating = true;
+#else
+    constexpr bool use_c_floating = false;
+#endif
+    if constexpr (std::is_floating_point_v<T> && (use_c_floating || !requires(const char* p, T& value) { std::from_chars(p, p, value); })) {
         std::string input(sv);
         char*       end = nullptr;
         errno           = 0;
@@ -46,7 +48,7 @@ constexpr std::optional<T> str_to_num(std::string_view sv) {
             res = std::strtold(input.c_str(), &end);
         }
 
-        if (errno == ERANGE || end != input.c_str() + input.size()) { return std::nullopt; }
+        if (errno == ERANGE || end == input.c_str() || end != input.c_str() + input.size()) { return std::nullopt; }
         return res;
     } else {
         T res{};
@@ -54,12 +56,6 @@ constexpr std::optional<T> str_to_num(std::string_view sv) {
         if (ec != std::errc() || ptr != sv.data() + sv.size()) { return std::nullopt; }
         return res;
     }
-#else
-    T res{};
-    auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), res);
-    if (ec != std::errc() || ptr != sv.data() + sv.size()) { return std::nullopt; }
-    return res;
-#endif
 }
 
 /**
