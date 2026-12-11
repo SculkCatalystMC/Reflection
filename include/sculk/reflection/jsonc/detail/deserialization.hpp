@@ -16,6 +16,15 @@
 namespace sculk::reflection::jsonc {
 namespace detail {
 
+template <typename T>
+consteval bool is_optional_field() {
+    using V = std::remove_cvref_t<T>;
+    if constexpr (concepts::is_optional<V>) return true;
+    else if constexpr (concepts::is_renamed<V> || concepts::is_annotated<V> || concepts::is_dispatcher<V>)
+        return is_optional_field<decltype(*std::declval<V&>())>();
+    else return false;
+}
+
 template <typename T, bool O, bool A>
 std::expected<T, std::string> read_number(const basic_jsonc<O, A>& j) {
     if (!j.is_number()) { return std::unexpected(std::format("expected number, got {}", j.type_name())); }
@@ -60,7 +69,7 @@ std::expected<void, std::string> apply_key_comments(T& t, const basic_jsonc<O, t
 }
 
 template <typename T, bool O, bool A, typename F>
-std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>& j, const options& opts, F& formatter) {
+std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>& j, const deserialization_options& opts, F& formatter) {
     using V = std::remove_cvref_t<T>;
     using J = basic_jsonc<O, A>;
     if constexpr (std::same_as<V, bool>) {
@@ -274,6 +283,7 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
         if (!items) { return std::unexpected(items.error().message()); }
         V result{};
         for (const auto& [key, entry] : *items) {
+            if (entry.is_null()) continue;
             auto converted = string_to_type<typename V::key_type>(key, opts.enum_cast_case_sensitive);
             if (!converted) { return std::unexpected(std::format("invalid map key '{}'", key)); }
             typename V::mapped_type value{};
@@ -303,7 +313,9 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
                 return;
             }
             if (!*contains) {
-                if (opts.check_missing_fields && !traits::is_optional_v<std::remove_cvref_t<decltype(field)>>) {
+                if constexpr (is_optional_field<decltype(field)>()) {
+                    status = deserialize_value(field, J(nullptr), opts, formatter);
+                } else if (opts.check_missing_fields) {
                     status = std::unexpected(std::format("missing field '{}'", name));
                 }
                 return;
@@ -313,6 +325,10 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
                 status = std::unexpected(entry.error().message());
                 return;
             }
+            if (entry->get().is_null() && !is_optional_field<decltype(field)>()) {
+                if (opts.check_missing_fields) status = std::unexpected(std::format("missing field '{}'", name));
+                return;
+            }
             auto result = deserialize_value(field, entry->get(), opts, formatter);
             if (!result) {
                 status = std::unexpected(std::format("field '{}': {}", name, result.error()));
@@ -320,6 +336,14 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
             }
             if constexpr (A) { status = apply_key_comments(field, j, name); }
         });
+        if (status && opts.check_unknown_fields) {
+            auto items = j.items();
+            if (!items) return std::unexpected(items.error().message());
+            for (const auto& [key, entry] : *items) {
+                (void)entry;
+                if (!names.contains(key)) return std::unexpected(std::format("unknown field '{}'", key));
+            }
+        }
         return status;
     } else {
         static_assert(traits::always_false_v<V>, "type is not reflectable");

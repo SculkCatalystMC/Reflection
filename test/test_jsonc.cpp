@@ -174,6 +174,23 @@ struct NestedConfig {
     NumberText                           number{"123456789012345678901234567890"};
 };
 struct EmptyAggregate {};
+struct JsoncPolicies {
+    int                                                  number{42};
+    std::optional<int>                                   optional{7};
+    r::annotated<std::optional<int>, "optional comment"> annotated_optional{std::optional<int>{9}};
+};
+struct JsoncOnlyOptional {
+    r::annotated<std::optional<int>, "optional comment"> value{std::optional<int>{9}};
+};
+struct JsoncCommentedArray {
+    r::annotated<std::vector<int>, "ports"> ports{{80, 443}};
+};
+struct JsoncCommentedInner {
+    r::annotated<int, "default"> value{1};
+};
+struct JsoncCommentedObjects {
+    std::vector<JsoncCommentedInner> items;
+};
 struct NonDefaultField {
     explicit NonDefaultField(int value) : value(value) {}
     int value;
@@ -285,7 +302,7 @@ void nested_round_trip() {
     *input.replicas.front().host = "replica";
     input.by_name.emplace("main", input.primary);
     input.optional = input.primary;
-    j::options opts;
+    j::serialization_options opts;
     opts.keep_null = true;
     auto encoded   = j::serialize<O, A>(input, opts);
     CHECK(encoded);
@@ -307,7 +324,7 @@ void nested_round_trip() {
     CHECK(expected && *parsed == *expected);
 
     NestedConfig result;
-    auto         decoded = j::deserialize<O, A>(result, *parsed, opts);
+    auto         decoded = j::deserialize<O, A>(result, *parsed);
     CHECK(decoded);
     if (!decoded) {
         std::cerr << decoded.error() << '\n';
@@ -385,15 +402,17 @@ void sort_key_options() {
     const std::filesystem::path path = "reflection-test-sort.jsonc";
     CHECK(!std::filesystem::exists(path));
     if (std::filesystem::exists(path)) { return; }
-    j::options opts;
+    j::serialization_options opts;
     opts.indent = -1;
     CHECK((j::save_file<true, false>(input, path, opts)));
     auto file = r::file_utils::read_file(path);
     CHECK(file && *file && sorted_text && **file == *sorted_text);
     JsoncSortConfig loaded;
-    CHECK((j::load_file<true, false>(loaded, path, opts)));
+    j::load_options load_opts;
+    load_opts.serialize = opts;
+    CHECK((j::load_file<true, false>(loaded, path, load_opts)));
     CHECK(loaded.z == input.z && loaded.nested.zz == input.nested.zz && loaded.a == input.a);
-    CHECK((j::load_file<false, false>(loaded, path, opts)));
+    CHECK((j::load_file<false, false>(loaded, path, load_opts)));
     file = r::file_utils::read_file(path);
     CHECK(file && *file && default_text && **file == *default_text);
     std::error_code ec;
@@ -420,10 +439,79 @@ void nested_options() {
         CHECK(*result.primary.limit == 100);
         CHECK(*result.primary.trigger == 12 && result.primary.trigger.listener().calls == 1);
 
-        j::options strict;
+        j::deserialization_options strict;
         strict.check_missing_fields = true;
         CHECK(!j::deserialize(result, *document, strict));
     }
+}
+
+void null_and_unknown_options() {
+    using J      = sculk::jsonc::ordered_jsonc;
+    auto missing = J::parse_full(R"({"number":null,"extra":1})");
+    CHECK(missing);
+    if (!missing) return;
+    JsoncPolicies result;
+    CHECK(j::deserialize(result, *missing));
+    CHECK(result.number == 42 && !result.optional && !result.annotated_optional.storage());
+    j::deserialization_options strict;
+    strict.check_unknown_fields = true;
+    CHECK(!j::deserialize(result, *missing, strict));
+    auto empty = J::parse_full("{}");
+    CHECK(empty);
+    if (!empty) return;
+    strict.check_unknown_fields = false;
+    strict.check_missing_fields = true;
+    JsoncOnlyOptional wrapped;
+    CHECK(j::deserialize(wrapped, *empty, strict));
+    CHECK(!wrapped.value.storage());
+    auto omitted = j::serialize(result);
+    CHECK(omitted);
+    if (!omitted) return;
+    auto present = omitted->contains("optional");
+    CHECK(present && !*present);
+    j::serialization_options keep;
+    keep.keep_null = true;
+    auto retained  = j::serialize(result, keep);
+    CHECK(retained);
+    if (retained) {
+        auto item = (*retained)["optional"];
+        CHECK(item && item->get().is_null());
+    }
+}
+
+void sequence_comments() {
+    const std::filesystem::path path = "reflection-test-sequence-comments.jsonc";
+    CHECK(!std::filesystem::exists(path));
+    if (std::filesystem::exists(path)) return;
+    constexpr std::string_view input = "{\n \"ports\": [\n // first port\n 80,\n // second port\n 443\n ] // all ports\n}\n";
+    CHECK(r::file_utils::write_file(path, input));
+    JsoncCommentedArray value;
+    value.ports.storage().push_back(8080);
+    CHECK(j::save_file(value, path));
+    auto content = r::file_utils::read_file(path);
+    CHECK(content && *content && (**content).find("first port") != std::string::npos
+          && (**content).find("second port") != std::string::npos && (**content).find("all ports") != std::string::npos);
+    CHECK(r::file_utils::write_file(path, input));
+    value.ports.storage()[0] = 81;
+    CHECK(j::save_file(value, path));
+    content = r::file_utils::read_file(path);
+    CHECK(content && *content && (**content).find("first port") == std::string::npos
+          && (**content).find("second port") != std::string::npos);
+    constexpr std::string_view object_input = "{ \"items\": [ { // item\n // value comment\n \"value\": 1 } ] }";
+    CHECK(r::file_utils::write_file(path, object_input));
+    JsoncCommentedObjects objects;
+    j::load_options options;
+    options.rewrite_condition = j::load_options::policy::never_rewrite;
+    CHECK(j::load_file(objects, path, options));
+    if (!objects.items.empty()) {
+        *objects.items[0].value = 2;
+        CHECK(j::save_file(objects, path));
+        content = r::file_utils::read_file(path);
+        CHECK(content && *content && (**content).find("value comment") != std::string::npos);
+    } else CHECK(false);
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    CHECK(!error);
 }
 
 template <bool O, bool A>
@@ -443,7 +531,7 @@ void merge_integration() {
     CHECK(result.has_value());
     CHECK(patched.nested.x == 1 && patched.nested.y == 9);
     CHECK(patched.values == std::vector<int>{3});
-    CHECK(patched.optional == 7);
+    CHECK(!patched.optional);
 
     auto expected_deep = J::parse_full(R"({"nested":{"x":null,"y":9},"values":[1,2,3],"optional":null})");
     CHECK(expected_deep.has_value());
@@ -701,7 +789,7 @@ void files() {
     std::filesystem::remove(path, ec);
     CHECK(!ec);
     Settings   input;
-    j::options missing;
+    j::load_options missing;
     missing.create_if_missing = false;
     CHECK(!j::load_file(input, path, missing));
     CHECK(!std::filesystem::exists(path));
@@ -713,8 +801,8 @@ void files() {
     CHECK(saved.has_value());
     if (saved) {
         Settings   output;
-        j::options opts;
-        opts.rewrite_condition = j::options::policy::never_rewrite;
+        j::load_options opts;
+        opts.rewrite_condition = j::load_options::policy::never_rewrite;
         auto loaded            = j::load_file(output, path, opts);
         CHECK(loaded.has_value());
         CHECK(*output.name == "updated");
@@ -722,7 +810,7 @@ void files() {
         auto     original     = r::file_utils::read_file(path);
         Settings invalid_utf8 = input;
         *invalid_utf8.name    = std::string(1, static_cast<char>(0xff));
-        j::options ascii;
+        j::serialization_options ascii;
         ascii.ensure_ascii = true;
         CHECK(!j::save_file(invalid_utf8, path, ascii));
         auto after = r::file_utils::read_file(path);
@@ -732,15 +820,52 @@ void files() {
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         file << "{\"count\": 1} trailing";
     }
-    j::options no_rewrite;
-    no_rewrite.rewrite_condition = j::options::policy::never_rewrite;
-    auto invalid                 = j::load_file(input, path, no_rewrite);
+    j::load_options no_rewrite;
+    no_rewrite.rewrite_condition = j::load_options::policy::never_rewrite;
+    std::string invalid_input;
+    auto invalid = j::load_file(input, path, r::builtin_key_formatter::default_key_formatter, no_rewrite,
+                                [&](std::string_view text) { invalid_input = text; });
     CHECK(!invalid);
+    CHECK(invalid_input == "{\"count\": 1} trailing");
+    std::string detailed_error, detailed_input;
+    bool has_input = false;
+    auto detailed_handler = [&](std::string_view error, std::optional<std::string_view> text) {
+        detailed_error = error;
+        has_input = text.has_value();
+        detailed_input = text ? std::string(*text) : std::string{};
+    };
+    auto detailed_read = j::load_file(input, path, no_rewrite, detailed_handler);
+    CHECK(!detailed_read && detailed_error == detailed_read.error() && has_input && detailed_input == "{\"count\": 1} trailing");
+    j::load_options missing_options;
+    missing_options.create_if_missing = false;
+    auto missing_read = j::load_file(input, path / "missing", missing_options, detailed_handler);
+    CHECK(!missing_read && detailed_error == missing_read.error() && !has_input);
+    auto write_error = j::save_file(input, path / "child", j::serialization_options{}, detailed_handler);
+    CHECK(!write_error && detailed_error == write_error.error() && !has_input);
+    double non_finite = std::numeric_limits<double>::infinity();
+    auto failing_rewrite_options = no_rewrite;
+    failing_rewrite_options.rewrite_condition = j::load_options::policy::always_rewrite;
+    auto failing_rewrite = j::load_file(non_finite, path, failing_rewrite_options, detailed_handler);
+    CHECK(!failing_rewrite && detailed_error == failing_rewrite.error() && has_input && detailed_input == "{\"count\": 1} trailing");
+    CHECK(r::file_utils::write_file(path, ""));
+    auto empty_read = j::load_file(input, path, no_rewrite, detailed_handler);
+    CHECK(!empty_read && detailed_error == empty_read.error() && has_input && detailed_input.empty());
+    CHECK(r::file_utils::write_file(path, "{\"count\": 1} trailing"));
     if (!invalid) { CHECK(invalid.error().find("trailing") != std::string::npos); }
     CHECK(!j::save_file(input, path));
     auto content = r::file_utils::read_file(path);
     CHECK(content && *content && (**content).find("trailing") != std::string::npos);
     CHECK(!j::save_file(input, path / "child"));
+    std::string diagnostic;
+    auto invalid_save = j::save_file(std::numeric_limits<double>::infinity(), path, j::serialization_options{},
+                                     [&](std::string_view error) { diagnostic = error; });
+    CHECK(!invalid_save && diagnostic == invalid_save.error());
+    std::string failed_input;
+    j::load_options rewrite_error;
+    rewrite_error.rewrite_condition = j::load_options::policy::rewrite_on_error;
+    auto invalid_with_handler = j::load_file(input, path, r::builtin_key_formatter::default_key_formatter, rewrite_error,
+                                             [&](std::string_view text) { failed_input = text; });
+    CHECK(!invalid_with_handler && failed_input == "{\"count\": 1} trailing");
     std::filesystem::remove(path, ec);
     CHECK(!ec);
     const std::filesystem::path directory = "reflection-test-directory";
@@ -764,8 +889,8 @@ void nested_files() {
     CHECK(j::save_file(input, path));
 
     NestedConfig result;
-    j::options   opts;
-    opts.rewrite_condition = j::options::policy::never_rewrite;
+    j::load_options opts;
+    opts.rewrite_condition = j::load_options::policy::never_rewrite;
     auto loaded            = j::load_file(result, path, opts);
     CHECK(loaded);
     if (loaded) {
@@ -781,6 +906,8 @@ void nested_files() {
 } // namespace
 
 int test_jsonc() {
+    null_and_unknown_options();
+    sequence_comments();
     round_trip<true, true>();
     round_trip<true, false>();
     round_trip<false, true>();

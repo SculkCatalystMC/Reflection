@@ -10,49 +10,57 @@
 
 namespace sculk::reflection::jsonc {
 
-/**
- * @brief Configure JSONC parsing, serialization, and file rewriting.
- *
- * Individual functions use only the options relevant to their operation.
- */
-struct options {
-    /// @brief Control when load_file rewrites the input file.
-    enum class policy : std::uint8_t {
-        /// @brief Rewrite after every load attempt that reaches the rewrite step.
-        always_rewrite = 0,
-        /// @brief Rewrite when the serialized output differs from the original text.
-        rewrite_on_format = 1,
-        /// @brief Rewrite only when loading or deserialization fails.
-        rewrite_on_error = 2,
-        /// @brief Do not rewrite as part of loading.
-        never_rewrite = 3,
-    };
-
-    /// @brief Allow load_file to create a missing file when its rewrite policy permits.
-    bool create_if_missing = true;
+/** @brief Configure JSONC serialization and file output. */
+struct serialization_options {
     /// @brief Output indentation width; negative values produce compact output.
     int indent = 4;
-    /// @brief Discard comments during parsing and omit them during output.
+    /// @brief Omit comments during output.
     bool ignore_comments = false;
-    /// @brief Accept trailing commas when parsing arrays and objects.
-    bool allow_trailing_comma = true;
     /// @brief Escape non-ASCII characters in output and validate UTF-8.
     bool ensure_ascii = false;
-    /// @brief Include null-valued aggregate fields when serializing.
+    /// @brief Include null-valued object fields and map entries.
     bool keep_null = false;
-    /// @brief Merge existing file comments into the serialized result when enabled.
+    /// @brief Merge existing file comments when saving.
     bool keep_extra_comments = true;
-    /// @brief Prefer enum names over underlying numbers when names are available.
+    /// @brief Prefer enum names over underlying numbers.
     bool enum_cast_prefer_string = true;
-    /// @brief Match enum names case-sensitively during deserialization.
-    bool enum_cast_case_sensitive = false;
-    /// @brief Format multiple comments as a multiline block when emitting comments.
+    /// @brief Emit multiple comments as a multiline block.
     bool multi_line_comments_format = true;
+};
+
+/** @brief Configure JSONC parsing and deserialization. */
+struct deserialization_options {
+    /// @brief Discard comments during parsing.
+    bool ignore_comments = false;
+    /// @brief Accept trailing commas.
+    bool allow_trailing_comma = true;
+    /// @brief Match enum names case-sensitively.
+    bool enum_cast_case_sensitive = false;
     /// @brief Preserve parsed float text when conversion changes its decimal value.
     bool float_keep_precision = true;
-    /// @brief Report missing non-optional aggregate fields during deserialization.
+    /// @brief Report missing non-optional fields.
     bool check_missing_fields = false;
-    /// @brief Select the load_file rewrite policy; save_file always writes.
+    /// @brief Report unknown fields.
+    bool check_unknown_fields = false;
+};
+
+/** @brief Configure loading and optional rewriting of a JSONC file. */
+struct load_options {
+    /// @brief Control when the file is rewritten.
+    enum class policy : std::uint8_t {
+        always_rewrite    = 0,
+        rewrite_on_format = 1,
+        rewrite_on_error  = 2,
+        never_rewrite     = 3,
+    };
+
+    /// @brief Parsing and deserialization settings.
+    deserialization_options deserialize{};
+    /// @brief Serialization and output settings for a rewrite.
+    serialization_options serialize{};
+    /// @brief Allow creating a missing file when rewriting is enabled.
+    bool create_if_missing = true;
+    /// @brief Select the rewrite policy.
     policy rewrite_condition = policy::always_rewrite;
 };
 

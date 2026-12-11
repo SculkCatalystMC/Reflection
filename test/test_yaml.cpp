@@ -1,0 +1,696 @@
+// Copyright © 2026 SculkCatalystMC. All rights reserved.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not
+// distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// SPDX-License-Identifier: MPL-2.0
+
+#include "sculk/reflection/yaml/reflection.hpp"
+#include "tests.hpp"
+
+#include <iostream>
+#include <limits>
+
+namespace y = sculk::reflection::yaml;
+namespace r = sculk::reflection;
+
+struct YamlItem {
+    r::renamed<int, "item-id"> id{42};
+    std::string                name{"example"};
+    std::vector<int>           values{1, 2};
+    std::optional<bool>        enabled{};
+};
+struct YamlComments {
+    r::annotated<int, "initial comment"> value{1};
+};
+struct YamlOptionalComments {
+    r::annotated<std::optional<int>, "initial comment"> value{1};
+};
+struct YamlPolicies {
+    int                number{42};
+    std::optional<int> optional{7};
+};
+struct YamlTaggedValues {
+    y::tagged<int> count;
+    y::tagged<std::vector<int>> ports;
+};
+struct YamlTaggedComment {
+    y::tagged<r::annotated<int, "default">> count;
+};
+struct YamlFormattedChild {
+    int                           item_count{3};
+    r::renamed<int, "fixed-name"> fixed{4};
+    std::map<std::string, int>    values{
+        {"untouched", 5}
+    };
+};
+struct YamlFormatted {
+    std::vector<YamlFormattedChild> nested{{}};
+};
+struct YamlPorts {
+    std::vector<int> values;
+};
+struct YamlAliases {
+    std::vector<int> first;
+    std::vector<int> second;
+};
+struct YamlAnnotatedAlias {
+    std::vector<int>                          first;
+    r::annotated<std::vector<int>, "default"> second{};
+    int                                       third{};
+};
+struct YamlInner {
+    r::annotated<int, "default field comment"> value{1};
+};
+struct YamlInnerCollection {
+    r::annotated<std::vector<int>, "inner values"> values{
+        {1, 2}
+    };
+};
+struct YamlObjectSequence {
+    r::annotated<std::vector<YamlInner>, "default sequence comment"> items{{YamlInner{}}};
+    std::optional<int>                                               removed{};
+    int                                                              added{7};
+};
+struct YamlContainers {
+    std::map<std::string, std::optional<int>> entries;
+    std::tuple<int, std::string>              pair;
+    std::vector<bool>                         flags;
+    r::ranged<int, 0, 10>                     limited{0};
+};
+
+int test_yaml() {
+    YamlItem                 item;
+    y::serialization_options keep_null;
+    keep_null.keep_null = true;
+    auto output         = y::serialize(item, keep_null);
+    if (!output) {
+        std::cerr << output.error() << '\n';
+        return 1;
+    }
+    auto parsed = y::parse<YamlItem>(*output);
+    if (!parsed) {
+        std::cerr << parsed.error() << '\n' << *output;
+        return 2;
+    }
+    if (*parsed->id != 42 || parsed->name != "example" || parsed->values != item.values || parsed->enabled) return 3;
+    auto yaml = y::parse<YamlItem>("item-id: 7\nname: hello\nvalues: [3, 4]\nenabled: true\n");
+    if (!yaml || *yaml->id != 7 || yaml->name != "hello" || yaml->values != std::vector<int>{3, 4} || !yaml->enabled || !*yaml->enabled) return 4;
+    auto formatter = [](std::string_view name) { return "x_" + std::string(name); };
+    auto formatted = y::serialize(YamlFormatted{}, formatter);
+    if (!formatted || formatted->find("x_nested") == std::string::npos || formatted->find("x_item_count") == std::string::npos
+        || formatted->find("fixed-name") == std::string::npos || formatted->find("untouched") == std::string::npos
+        || formatted->find("x_untouched") != std::string::npos)
+        return 76;
+    auto formatted_read = y::parse<YamlFormatted>(*formatted, formatter);
+    if (!formatted_read || formatted_read->nested.size() != 1 || formatted_read->nested[0].item_count != 3 || *formatted_read->nested[0].fixed != 4
+        || formatted_read->nested[0].values.at("untouched") != 5)
+        return 77;
+    auto collision = [](std::string_view) { return "fixed-name"; };
+    if (y::serialize(YamlFormattedChild{}, collision) || y::parse<YamlFormattedChild>("{}", collision)) return 78;
+    y::deserialization_options strict;
+    strict.check_unknown_fields = true;
+    if (y::parse<YamlItem>("item-id: 1\nunknown: 2\n", strict) || y::parse<YamlItem>("item-id: 1\n---\nitem-id: 2\n")
+        || y::parse<YamlItem>("item-id: [1]\n"))
+        return 5;
+    auto missing = y::parse<YamlPolicies>("number: null\nextra: 1\n");
+    if (!missing || missing->number != 42 || missing->optional) return 28;
+    auto omitted = y::serialize(*missing);
+    if (!omitted || omitted->find("optional") != std::string::npos) return 29;
+    auto retained = y::serialize(*missing, keep_null);
+    if (!retained || retained->find("optional: null") == std::string::npos) return 30;
+    constexpr std::string_view original  = "# header\nitem-id: 2 # inline\nname: old\nvalues:\n  # first\n  - 0 # item\n  - 1\n"
+                                           "enabled: null\n# tail\n";
+    auto                       rewritten = y::detail::rewrite(original, *output);
+    if (!rewritten) {
+        std::cerr << rewritten.error() << '\n';
+        return 6;
+    }
+    if (rewritten->find("# header") == std::string::npos || rewritten->find("# inline") == std::string::npos
+        || rewritten->find("# tail") == std::string::npos || rewritten->find("# first") != std::string::npos
+        || rewritten->find("# item") != std::string::npos) {
+        std::cerr << *rewritten;
+        return 7;
+    }
+    if (!y::detail::rewrite("item-id: &id 2\nname: old\nvalues: [0, 1]\nenabled: null\n", *output)
+        || !y::detail::rewrite("item-id: 2\nname: |\n  text\nvalues: [0, 1]\nenabled: null\n", *output)
+        || !y::detail::rewrite("item-id: 2\nname: old\nvalues: [0, 1, 2]\nenabled: null\n", *output))
+        return 8;
+    auto appended = y::detail::rewrite("# sequence\nvalues: [80, 443] # ports\n", "values: [80, 443, 8080]\n");
+    if (!appended || *appended != "# sequence\nvalues: [80, 443, 8080] # ports\n") return 42;
+    auto appended_comments = y::detail::rewrite("values: [80, # first\n  443] # ports\n", "values: [80, 443, 8080]\n");
+    if (!appended_comments || appended_comments->find("# first") == std::string::npos || appended_comments->find("# ports") == std::string::npos)
+        return 43;
+    auto changed_append = y::detail::rewrite("values: [80, 443] # ports\n", "values: [81, 443, 8080]\n");
+    if (!changed_append || *changed_append != "values: [81, 443, 8080] # ports\n") {
+        std::cerr << (changed_append ? *changed_append : changed_append.error()) << '\n';
+        return 44;
+    }
+    auto reordered = y::detail::rewrite("values:\n- 80 # eighty\n- 443 # secure\n", "values: [443, 80]\n");
+    if (!reordered || reordered->find("# secure") == std::string::npos || reordered->find("# eighty") == std::string::npos
+        || reordered->find("443") > reordered->find("# secure") || reordered->find("# secure") > reordered->find("80")
+        || reordered->find("80") > reordered->find("# eighty")) {
+        std::cerr << "reordered: " << (reordered ? *reordered : reordered.error()) << '\n';
+        return 51;
+    }
+    auto changed_items = y::detail::rewrite("values:\n- 80 # eighty\n- 443 # secure\n", "values: [81, 443, 8080]\n");
+    if (!changed_items || changed_items->find("# eighty") != std::string::npos || changed_items->find("# secure") == std::string::npos) {
+        std::cerr << "changed items: " << (changed_items ? *changed_items : changed_items.error()) << '\n';
+        return 52;
+    }
+    auto defaults        = y::serialize(YamlComments{});
+    auto without_default = defaults ? y::detail::rewrite("value: 1\nobsolete: 2\n", *defaults)
+                                    : std::expected<std::string, std::string>(std::unexpected(defaults.error()));
+    if (!without_default || without_default->find("initial comment") != std::string::npos || without_default->find('#') != std::string::npos) {
+        std::cerr << "default: " << (without_default ? *without_default : without_default.error()) << '\n';
+        return 46;
+    }
+    constexpr std::string_view old_objects = "# sequence\nitems:\n  - value: 1 # field\nremoved: 2\n";
+    auto                       objects     = y::parse<YamlObjectSequence>(old_objects);
+    if (!objects) return 47;
+    *objects->items.storage()[0].value = 3;
+    objects->removed.reset();
+    objects->items.storage().push_back(YamlInner{});
+    auto encoded_objects   = y::serialize(*objects);
+    auto rewritten_objects = encoded_objects ? y::detail::rewrite(old_objects, *encoded_objects)
+                                             : std::expected<std::string, std::string>(std::unexpected(encoded_objects.error()));
+    if (!rewritten_objects || rewritten_objects->find("# sequence") == std::string::npos || rewritten_objects->find("# field") == std::string::npos
+        || rewritten_objects->find("removed") != std::string::npos || rewritten_objects->find("added") == std::string::npos) {
+        std::cerr << "objects: " << (rewritten_objects ? *rewritten_objects : rewritten_objects.error()) << '\n';
+        return 48;
+    }
+    auto with_comments = y::serialize(YamlComments{});
+    if (!with_comments) {
+        std::cerr << with_comments.error();
+        return 9;
+    }
+    if (with_comments->find("initial comment") == std::string::npos) {
+        std::cerr << *with_comments;
+        return 10;
+    }
+    y::serialization_options without_comments;
+    without_comments.ignore_comments = true;
+    auto plain                       = y::serialize(YamlComments{}, without_comments);
+    if (!plain || plain->find("initial comment") != std::string::npos) return 37;
+    without_comments.indent = 4;
+    auto indented           = y::serialize(
+        std::map<std::string, std::map<std::string, int>>{
+            {"values", {{"one", 1}}}
+    },
+        without_comments
+    );
+    if (!indented || indented->find("\n    one:") == std::string::npos) {
+        std::cerr << (indented ? *indented : indented.error()) << '\n';
+        return 41;
+    }
+    without_comments.indent = 10;
+    if (y::serialize(YamlComments{}, without_comments)) return 38;
+    auto comments = y::parse<YamlComments>("# documented\nvalue: 3 # inline\n");
+    if (!comments || *comments->value != 3 || comments->value.get_comments().empty()) return 11;
+    y::deserialization_options ignore_comments;
+    ignore_comments.ignore_comments = true;
+    auto ignored_comments           = y::parse<YamlComments>("# documented\nvalue: 3 # inline\n", ignore_comments);
+    if (!ignored_comments || !ignored_comments->value.get_comments().empty()) return 40;
+    auto ignored_null = y::parse<YamlOptionalComments>("# documented\nvalue: null\n", ignore_comments);
+    if (!ignored_null || !ignored_null->value.get_comments().empty() || ignored_null->value.storage()) return 45;
+    auto uncommented = y::parse<YamlComments>("value: 3\n");
+    if (!uncommented || !uncommented->value.get_comments().empty()) return 34;
+    auto hex       = y::parse<int>("0x10");
+    auto octal     = y::parse<int>("0o10");
+    auto plus      = y::parse<int>("+42");
+    auto hex_float = y::parse<double>("!!int 0x10");
+    auto infinity  = y::parse<double>("-.inf");
+    auto nan       = y::parse<double>(".NaN");
+    if (!hex || *hex != 16 || !octal || *octal != 8 || !plus || *plus != 42 || !hex_float || *hex_float != 16 || !infinity || !std::isinf(*infinity)
+        || *infinity > 0 || !nan || !std::isnan(*nan) || y::parse<int>("0x") || y::parse<unsigned>("-1"))
+        return 35;
+    auto separated       = y::parse<int>("1_000");
+    auto separated_hex   = y::parse<int>("0xCA_FE");
+    auto binary          = y::parse<int>("0b1010_0101");
+    auto separated_float = y::parse<double>("1_000.2_5");
+    auto binary_float    = y::parse<double>("!!int 0b101");
+    if (!separated || *separated != 1000 || !separated_hex || *separated_hex != 0xcafe || !binary || *binary != 165 || !separated_float
+        || *separated_float != 1000.25 || !binary_float || *binary_float != 5 || y::parse<int>("1__0") || y::parse<int>("0x_10")
+        || y::parse<double>("1_e2"))
+        return 80;
+    auto bool_stream = y::serialize_all(std::vector<bool>{true, false});
+    auto bool_documents =
+        bool_stream ? y::parse_all<bool>(*bool_stream) : std::expected<std::vector<bool>, std::string>(std::unexpected(bool_stream.error()));
+    if (!bool_documents || *bool_documents != std::vector<bool>{true, false}) return 81;
+    auto emitted_infinity = y::serialize(std::numeric_limits<double>::infinity());
+    if (!emitted_infinity || !y::parse<double>(*emitted_infinity) || !std::isinf(*y::parse<double>(*emitted_infinity))) return 36;
+    const std::filesystem::path path = "reflection-test-yaml.yaml";
+    if (std::filesystem::exists(path)) return 12;
+    if (!r::file_utils::write_file(path, original)) return 13;
+    auto saved    = y::save_file(item, path, keep_null);
+    auto contents = r::file_utils::read_file(path);
+    bool ok       = saved && contents && *contents && **contents == *rewritten;
+    if (ok) {
+        YamlItem loaded;
+        ok = y::load_file(loaded, path).has_value() && *loaded.id == 42 && loaded.values == item.values;
+    }
+    if (ok) {
+        YamlItem changed = item;
+        changed.values.push_back(3);
+        auto updated = y::save_file(changed, path, keep_null);
+        auto text    = r::file_utils::read_file(path);
+        ok           = updated && text && *text;
+        if (ok) {
+            auto loaded = y::parse<YamlItem>(**text);
+            ok          = loaded && loaded->values == changed.values;
+        }
+    }
+    if (ok) {
+        ok = r::file_utils::write_file(path, "# ports\nvalues: [80, 443]\n").has_value();
+        if (ok)
+            ok = y::save_file(
+                     YamlPorts{
+                         {80, 443, 8080}
+            },
+                     path
+            )
+                     .has_value();
+        auto extended = r::file_utils::read_file(path);
+        ok            = ok && extended && *extended && **extended == "# ports\nvalues: [80, 443, 8080]\n";
+    }
+    if (ok) {
+        y::serialization_options discard;
+        discard.ignore_comments = true;
+        ok                      = y::save_file(YamlPorts{{80}}, path, discard).has_value();
+        auto without_comments   = r::file_utils::read_file(path);
+        ok                      = ok && without_comments && *without_comments && (**without_comments).find('#') == std::string::npos;
+    }
+    if (ok) {
+        ok = r::file_utils::write_file(path, "value: 3\nobsolete: 2\n").has_value();
+        YamlComments loaded_comment;
+        if (ok) ok = y::load_file(loaded_comment, path).has_value();
+        if (ok) ok = y::save_file(loaded_comment, path).has_value();
+        auto no_default = r::file_utils::read_file(path);
+        ok = ok && no_default && *no_default && (**no_default).find('#') == std::string::npos && (**no_default).find("obsolete") == std::string::npos;
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    if (!ok || ec) return 14;
+    y::load_options load_options;
+    YamlPorts       created_ports{
+        {80, 443}
+    };
+    if (!y::load_file(created_ports, path, load_options)) return 65;
+    load_options.rewrite_condition = y::load_options::policy::never_rewrite;
+    created_ports.values.clear();
+    auto loaded_ports   = y::load_file(created_ports, path, load_options);
+    auto created_file   = r::file_utils::read_file(path);
+    bool load_policy_ok = loaded_ports && created_ports.values == std::vector<int>{80, 443} && created_file && *created_file;
+    load_policy_ok      = load_policy_ok && r::file_utils::write_file(path, "values: [").has_value();
+    std::string failed_input;
+    auto        invalid_read      = y::load_file(created_ports, path, formatter, load_options, [&](std::string_view text) { failed_input = text; });
+    auto        preserved_invalid = r::file_utils::read_file(path);
+    load_policy_ok                = load_policy_ok && !invalid_read && failed_input == "values: [" && preserved_invalid && *preserved_invalid
+                                 && **preserved_invalid == "values: [";
+    std::string detailed_error, detailed_input;
+    bool has_input = false;
+    auto detailed_handler = [&](std::string_view error, std::optional<std::string_view> input) {
+        detailed_error = error;
+        has_input = input.has_value();
+        detailed_input = input ? std::string(*input) : std::string{};
+    };
+    auto detailed_read = y::load_file(created_ports, path, formatter, load_options, detailed_handler);
+    load_policy_ok = load_policy_ok && !detailed_read && detailed_error == detailed_read.error() && has_input && detailed_input == "values: [";
+    auto missing_read = y::load_file(created_ports, path / "missing", formatter, y::deserialization_options{}, detailed_handler);
+    load_policy_ok = load_policy_ok && !missing_read && detailed_error == missing_read.error() && !has_input;
+    auto write_error = y::save_file(created_ports, path / "child", formatter, y::serialization_options{}, detailed_handler);
+    load_policy_ok = load_policy_ok && !write_error && detailed_error == write_error.error() && !has_input;
+    auto failing_rewrite_options = load_options;
+    failing_rewrite_options.rewrite_condition = y::load_options::policy::always_rewrite;
+    failing_rewrite_options.serialize.indent = 10;
+    auto failing_rewrite = y::load_file(created_ports, path, formatter, failing_rewrite_options, detailed_handler);
+    load_policy_ok = load_policy_ok && !failing_rewrite && detailed_error == failing_rewrite.error() && has_input &&
+                     detailed_input == "values: [";
+    load_policy_ok = load_policy_ok && r::file_utils::write_file(path, "").has_value();
+    auto empty_read = y::load_file(created_ports, path, formatter, load_options, detailed_handler);
+    load_policy_ok = load_policy_ok && !empty_read && detailed_error == empty_read.error() && has_input && detailed_input.empty();
+    load_policy_ok = load_policy_ok && r::file_utils::write_file(path, "values: [").has_value();
+    failed_input.clear();
+    load_options.rewrite_condition = y::load_options::policy::rewrite_on_error;
+    auto invalid_load              = y::load_file(created_ports, path, formatter, load_options, [&](std::string_view text) { failed_input = text; });
+    auto recovered_file            = r::file_utils::read_file(path);
+    load_policy_ok                 = load_policy_ok && !invalid_load && failed_input == "values: [" && recovered_file && *recovered_file
+                                  && y::parse<YamlPorts>(**recovered_file, formatter).has_value();
+    y::serialization_options invalid_options;
+    invalid_options.indent = 10;
+    std::string save_error;
+    auto        invalid_save = y::save_file(created_ports, path, formatter, invalid_options, [&](std::string_view error) { save_error = error; });
+    load_policy_ok           = load_policy_ok && !invalid_save && save_error == invalid_save.error();
+    y::serialization_options replace_existing;
+    replace_existing.keep_extra_comments = false;
+    load_policy_ok                       = load_policy_ok && y::save_file(YamlFormatted{}, path, formatter, replace_existing).has_value();
+    YamlFormatted file_formatted;
+    file_formatted.nested.clear();
+    load_policy_ok = load_policy_ok && y::load_file(file_formatted, path, formatter).has_value() && file_formatted.nested.size() == 1
+                  && file_formatted.nested[0].item_count == 3;
+    std::filesystem::remove(path, ec);
+    if (!load_policy_ok || ec) return 66;
+    for (const std::string text : {
+             std::string{"a\\nb\"c\nline"},
+             std::string{"\xf0\x9f\x98\x80"},
+             std::string{"a\0b", 3},
+             std::string{}
+    }) {
+        auto encoded = y::serialize(text);
+        auto decoded = encoded ? y::parse<std::string>(*encoded) : std::expected<std::string, std::string>(std::unexpected(encoded.error()));
+        if (!decoded || *decoded != text) {
+            std::cerr << "YAML string round-trip failed: " << (encoded ? *encoded : encoded.error()) << '\n';
+            return 15;
+        }
+    }
+    if (y::serialize(std::string{"\xc0\xaf", 2})) return 16;
+    auto encoded_comments = y::parse<YamlComments>(*with_comments);
+    if (!encoded_comments || encoded_comments->value.get_comments().empty()) return 17;
+    YamlComments multi_comment{};
+    multi_comment.value.set_comments({"first comment", "second comment"});
+    auto encoded_multi = y::serialize(multi_comment);
+    if (!encoded_multi) return 25;
+    auto parsed_multi = y::parse<YamlComments>(*encoded_multi);
+    if (!parsed_multi) return 26;
+    std::string joined_comments;
+    for (const auto& comment : parsed_multi->value.get_comments()) joined_comments += comment;
+    if (joined_comments.find("first comment") == std::string::npos || joined_comments.find("second comment") == std::string::npos) return 27;
+    YamlContainers containers{
+        {{"first", 3}, {"empty", std::nullopt}},
+        {4,            "test"                 },
+        {true,         false                  },
+        7
+    };
+    auto encoded_containers = y::serialize(containers);
+    auto parsed_containers  = encoded_containers ? y::parse<YamlContainers>(*encoded_containers)
+                                                 : std::expected<YamlContainers, std::string>(std::unexpected(encoded_containers.error()));
+    auto expected_entries   = containers.entries;
+    expected_entries.erase("empty");
+    if (!parsed_containers || parsed_containers->entries != expected_entries || parsed_containers->pair != containers.pair
+        || parsed_containers->flags != containers.flags || *parsed_containers->limited != 7)
+        return 18;
+    auto clamped = y::parse<YamlContainers>("limited: 40\n");
+    if (!clamped || *clamped->limited != 10) return 19;
+    auto tagged        = y::parse<int>("!!int 4");
+    auto tagged_string = y::parse<std::string>("!!str null");
+    auto tagged_null   = y::parse<std::optional<int>>("!!null \"null\"");
+    if (y::parse<std::string>(std::string{"\"\xc0\xaf\"", 4}) || !tagged || *tagged != 4 || !tagged_string || *tagged_string != "null" || !tagged_null
+        || *tagged_null || y::parse<int>("!!str 4") || y::parse<std::optional<int>>("!!null invalid"))
+        return 20;
+    auto tagged_map = y::parse<YamlPolicies>("!!map {number: !!int 0x10, optional: !!null null}");
+    if (!tagged_map || tagged_map->number != 16 || tagged_map->optional) return 53;
+    auto custom_tags = y::parse<YamlTaggedValues>(
+        "count: !count 42\nports: !<tag:example.org,2026:ports> [80, 443]\n");
+    if (!custom_tags || custom_tags->count.tag != "!count" || custom_tags->count.value != 42 ||
+        custom_tags->ports.tag != "!<tag:example.org,2026:ports>" ||
+        custom_tags->ports.value != std::vector<int>{80, 443}) {
+        std::cerr << "custom tag parse: " << (custom_tags ? "unexpected values" : custom_tags.error()) << '\n';
+        return 84;
+    }
+    auto custom_text = y::serialize(*custom_tags);
+    auto custom_roundtrip = custom_text ? y::parse<YamlTaggedValues>(*custom_text)
+                                        : std::expected<YamlTaggedValues, std::string>(std::unexpected(custom_text.error()));
+    if (!custom_roundtrip || custom_roundtrip->count.tag != custom_tags->count.tag ||
+        custom_roundtrip->ports.tag != custom_tags->ports.tag || custom_roundtrip->ports.value != custom_tags->ports.value) {
+        std::cerr << "custom tag roundtrip: " << (custom_text ? *custom_text : custom_text.error()) << '\n';
+        return 85;
+    }
+    constexpr std::string_view tagged_source =
+        "count: !count 42 # count comment\nports: !<tag:example.org,2026:ports> [80, 443] # ports comment\n";
+    custom_tags->ports.value.push_back(8080);
+    auto modified_tagged = y::serialize(*custom_tags);
+    auto rewritten_tagged = modified_tagged ? y::detail::rewrite(tagged_source, *modified_tagged)
+                                           : std::expected<std::string, std::string>(std::unexpected(modified_tagged.error()));
+    auto reread_tagged = rewritten_tagged ? y::parse<YamlTaggedValues>(*rewritten_tagged)
+                                          : std::expected<YamlTaggedValues, std::string>(std::unexpected(rewritten_tagged.error()));
+    if (!reread_tagged || reread_tagged->ports.tag != custom_tags->ports.tag ||
+        reread_tagged->ports.value != custom_tags->ports.value || rewritten_tagged->find("# count comment") == std::string::npos ||
+        rewritten_tagged->find("# ports comment") == std::string::npos) {
+        std::cerr << "tagged rewrite: " << (rewritten_tagged ? *rewritten_tagged : rewritten_tagged.error()) << '\n';
+        return 86;
+    }
+    auto tagged_comment = y::parse<YamlTaggedComment>("# from file\ncount: !count 7\n");
+    if (!tagged_comment || tagged_comment->count.tag != "!count" ||
+        tagged_comment->count.value.get_comments().empty()) return 87;
+    auto encoded_tagged_comment = y::serialize(*tagged_comment);
+    if (!encoded_tagged_comment || encoded_tagged_comment->find("from file") == std::string::npos) return 88;
+    auto bad_tag = y::serialize(y::tagged<int>{"not-a-tag", 1});
+    if (bad_tag) return 89;
+    auto directive_tag = y::parse<y::tagged<int>>("%TAG !e! tag:example.org,2026:\n---\n!e!count 7\n");
+    auto directive_tag_text = directive_tag ? y::serialize(*directive_tag)
+                                           : std::expected<std::string, std::string>(std::unexpected(directive_tag.error()));
+    auto directive_tag_again = directive_tag_text ? y::parse<y::tagged<int>>(*directive_tag_text)
+                                                   : std::expected<y::tagged<int>, std::string>(std::unexpected(directive_tag_text.error()));
+    if (!directive_tag_again || directive_tag_again->tag != "!<tag:example.org,2026:count>" || directive_tag_again->value != 7) return 109;
+    auto stream = y::parse_all<int>("---\n42\n---\n0x10\n");
+    if (!stream || *stream != std::vector<int>{42, 16} || y::parse<int>("---\n42\n---\n16\n")) return 74;
+    auto stream_text = y::serialize_all(*stream);
+    auto stream_roundtrip =
+        stream_text ? y::parse_all<int>(*stream_text) : std::expected<std::vector<int>, std::string>(std::unexpected(stream_text.error()));
+    if (!stream_roundtrip || *stream_roundtrip != *stream || y::parse_all<int>("---\n42\n---\n[")) return 75;
+    auto aliases = y::parse<std::vector<int>>("[&a 1, *a]");
+    if (!aliases || *aliases != std::vector<int>{1, 1} || y::parse<std::vector<std::vector<int>>>("&a [*a]")) return 39;
+    constexpr std::string_view graph_source = "# graph comment\n&root {loop: *root, type: !custom 7}\n";
+    auto graph = y::parse<y::document>(graph_source);
+    if (!graph) {
+        std::cerr << "graph parse: " << graph.error() << '\n';
+        return 90;
+    }
+    auto* graph_root = fy_document_root(graph->native_handle());
+    auto* graph_alias = fy_node_mapping_lookup_by_string(graph_root, "loop", 4);
+    if (!graph_alias || !fy_node_is_alias(graph_alias) || fy_node_resolve_alias(graph_alias) != graph_root) return 91;
+    y::detail::node_ptr extra_key(fy_node_create_scalar_copy(graph->native_handle(), "extra", 5), fy_node_free);
+    y::detail::node_ptr extra_value(fy_node_create_scalar_copy(graph->native_handle(), "1", 1), fy_node_free);
+    if (!extra_key || !extra_value || fy_node_mapping_append(graph_root, extra_key.get(), extra_value.get())) return 92;
+    extra_key.release();
+    extra_value.release();
+    auto graph_text = y::serialize(*graph);
+    auto graph_again = graph_text ? y::parse<y::document>(*graph_text)
+                                  : std::expected<y::document, std::string>(std::unexpected(graph_text.error()));
+    if (!graph_again || graph_text->find("graph comment") == std::string::npos ||
+        graph_text->find("!custom") == std::string::npos) {
+        std::cerr << "graph emit: " << (graph_text ? *graph_text : graph_text.error()) << '\n';
+        return 93;
+    }
+    auto* again_root = fy_document_root(graph_again->native_handle());
+    auto* again_alias = fy_node_mapping_lookup_by_string(again_root, "loop", 4);
+    if (!again_alias || fy_node_resolve_alias(again_alias) != again_root ||
+        !fy_node_mapping_lookup_by_string(again_root, "extra", 5) || y::parse<y::document>("*missing")) return 94;
+    constexpr std::string_view graph_alias_comments =
+        "&root\nloop: *root # alias line\nvalue: 7\n# graph tail\n";
+    auto commented_graph = y::parse<y::document>(graph_alias_comments);
+    auto commented_graph_text = commented_graph ? y::serialize(*commented_graph)
+                                                 : std::expected<std::string, std::string>(std::unexpected(commented_graph.error()));
+    auto one_comment = [](std::string_view text, std::string_view comment) {
+        auto position = text.find(comment);
+        return position != std::string_view::npos && text.find(comment, position + comment.size()) == std::string_view::npos;
+    };
+    if (!commented_graph_text || !one_comment(*commented_graph_text, "alias line") ||
+        !one_comment(*commented_graph_text, "graph tail")) {
+        std::cerr << "graph alias comments: " << (commented_graph_text ? *commented_graph_text : commented_graph_text.error()) << '\n';
+        return 102;
+    }
+    auto last_alias_graph = y::parse<y::document>("&root\nloop: *root # alias line\n# graph tail\n");
+    auto last_alias_text = last_alias_graph ? y::serialize(*last_alias_graph)
+                                           : std::expected<std::string, std::string>(std::unexpected(last_alias_graph.error()));
+    if (!last_alias_text || !one_comment(*last_alias_text, "alias line") ||
+        !one_comment(*last_alias_text, "graph tail")) {
+        std::cerr << "last graph alias: " << (last_alias_text ? *last_alias_text : last_alias_text.error()) << '\n';
+        return 103;
+    }
+    auto alias_only_graph = y::parse<y::document>("&root\nloop: *root # alias line\n");
+    auto alias_only_text = alias_only_graph ? y::serialize(*alias_only_graph)
+                                           : std::expected<std::string, std::string>(std::unexpected(alias_only_graph.error()));
+    if (!alias_only_text || !one_comment(*alias_only_text, "alias line")) {
+        std::cerr << "sole graph alias: " << (alias_only_text ? *alias_only_text : alias_only_text.error()) << '\n';
+        return 104;
+    }
+    auto commented_stream = y::parse_all<y::document>("---\n&root\nloop: *root # alias line\n# graph tail\n...\n---\n42\n");
+    auto commented_stream_text = commented_stream ? y::serialize_all(*commented_stream)
+                                                   : std::expected<std::string, std::string>(std::unexpected(commented_stream.error()));
+    if (!commented_stream_text || !one_comment(*commented_stream_text, "alias line") ||
+        !one_comment(*commented_stream_text, "graph tail")) return 105;
+    auto alias_sequence = y::parse<y::document>("&root\n- *root # item alias\n# sequence tail\n");
+    auto alias_sequence_text = alias_sequence ? y::serialize(*alias_sequence)
+                                              : std::expected<std::string, std::string>(std::unexpected(alias_sequence.error()));
+    if (!alias_sequence_text || !one_comment(*alias_sequence_text, "item alias") ||
+        !one_comment(*alias_sequence_text, "sequence tail")) {
+        std::cerr << "sequence alias comments: " << (alias_sequence_text ? *alias_sequence_text : alias_sequence_text.error()) << '\n';
+        return 108;
+    }
+    auto graph_stream = y::parse_all<y::document>("---\n&root [*root]\n---\n!custom 7\n");
+    auto emitted_stream = graph_stream ? y::serialize_all(*graph_stream)
+                                       : std::expected<std::string, std::string>(std::unexpected(graph_stream.error()));
+    auto reread_stream = emitted_stream ? y::parse_all<y::document>(*emitted_stream)
+                                        : std::expected<std::vector<y::document>, std::string>(std::unexpected(emitted_stream.error()));
+    if (!reread_stream || reread_stream->size() != 2) {
+        std::cerr << "graph stream: " << (emitted_stream ? *emitted_stream : emitted_stream.error()) << '\n'
+                  << (reread_stream ? "unexpected document count" : reread_stream.error()) << '\n';
+        return 95;
+    }
+    auto directive_stream = y::parse_all<y::document>(
+        "---\n&root [*root]\n...\n%TAG !e! tag:example.org,2026:\n---\n!e!thing {value: 7}\n");
+    auto directive_text = directive_stream ? y::serialize_all(*directive_stream)
+                                           : std::expected<std::string, std::string>(std::unexpected(directive_stream.error()));
+    auto directive_again = directive_text ? y::parse_all<y::document>(*directive_text)
+                                          : std::expected<std::vector<y::document>, std::string>(std::unexpected(directive_text.error()));
+    if (!directive_again || directive_again->size() != 2) {
+        std::cerr << "directive stream: " << (directive_text ? *directive_text : directive_text.error()) << '\n'
+                  << (directive_again ? "unexpected document count" : directive_again.error()) << '\n';
+        return 99;
+    }
+    std::vector<y::document> separate_documents;
+    auto first_document = y::parse<y::document>("&root [*root]");
+    auto second_document = y::parse<y::document>("%TAG !e! tag:example.org,2026:\n---\n!e!thing {value: 7}\n");
+    if (!first_document || !second_document) return 100;
+    separate_documents.push_back(std::move(*first_document));
+    separate_documents.push_back(std::move(*second_document));
+    auto separate_text = y::serialize_all(separate_documents);
+    auto separate_again = separate_text ? y::parse_all<y::document>(*separate_text)
+                                       : std::expected<std::vector<y::document>, std::string>(std::unexpected(separate_text.error()));
+    if (!separate_again || separate_again->size() != 2) {
+        std::cerr << "separate document stream: " << (separate_text ? *separate_text : separate_text.error()) << '\n';
+        return 101;
+    }
+    if (!r::file_utils::write_file(path, graph_source)) return 96;
+    y::document file_graph;
+    y::load_options graph_load;
+    if (!y::load_file(file_graph, path, graph_load) || !y::save_file(file_graph, path)) return 97;
+    auto file_graph_text = r::file_utils::read_file(path);
+    auto file_graph_again = file_graph_text && *file_graph_text ? y::parse<y::document>(**file_graph_text)
+                                                                : std::expected<y::document, std::string>(std::unexpected("cannot read file"));
+    std::filesystem::remove(path, ec);
+    if (ec || !file_graph_again || (**file_graph_text).find("graph comment") == std::string::npos) return 98;
+    if (!r::file_utils::write_file(path, tagged_source)) return 106;
+    auto saved_tagged = y::save_file(*custom_tags, path);
+    auto saved_tagged_text = r::file_utils::read_file(path);
+    auto saved_tagged_value = saved_tagged_text && *saved_tagged_text ? y::parse<YamlTaggedValues>(**saved_tagged_text)
+                                                                      : std::expected<YamlTaggedValues, std::string>(std::unexpected("cannot read file"));
+    std::filesystem::remove(path, ec);
+    if (ec || !saved_tagged || !saved_tagged_value || saved_tagged_value->ports.tag != custom_tags->ports.tag ||
+        saved_tagged_value->ports.value != custom_tags->ports.value || (**saved_tagged_text).find("ports comment") == std::string::npos)
+        return 107;
+    constexpr std::string_view alias_document = "# shared\nfirst: &ports [80, 443]\nsecond: *ports # second\n";
+    auto                       alias_values   = y::parse<YamlAliases>(alias_document);
+    if (!alias_values || alias_values->first != alias_values->second) return 67;
+    alias_values->second.push_back(8080);
+    auto alias_serialized = y::serialize(*alias_values);
+    auto alias_rewritten  = alias_serialized ? y::detail::rewrite(alias_document, *alias_serialized)
+                                             : std::expected<std::string, std::string>(std::unexpected(alias_serialized.error()));
+    if (!alias_rewritten || alias_rewritten->find("# shared") == std::string::npos || alias_rewritten->find("# second") == std::string::npos) {
+        std::cerr << "alias rewrite: " << (alias_rewritten ? *alias_rewritten : alias_rewritten.error()) << '\n';
+        return 68;
+    }
+    auto aliases_again = y::parse<YamlAliases>(*alias_rewritten);
+    if (!aliases_again || aliases_again->first != std::vector<int>{80, 443} || aliases_again->second != std::vector<int>{80, 443, 8080}) return 69;
+    constexpr std::string_view alias_tail           = "first: &ports [80, 443]\nsecond: *ports # alias comment\n# file tail\n";
+    auto                       alias_tail_rewritten = y::detail::rewrite(alias_tail, "first: [80, 443]\nsecond: [80, 443, 8080]\n");
+    auto                       occurs_once          = [](std::string_view text, std::string_view needle) {
+        const auto first = text.find(needle);
+        return first != std::string_view::npos && text.find(needle, first + needle.size()) == std::string_view::npos;
+    };
+    if (!alias_tail_rewritten || !occurs_once(*alias_tail_rewritten, "# alias comment") || !occurs_once(*alias_tail_rewritten, "# file tail")) {
+        std::cerr << "alias tail: " << (alias_tail_rewritten ? *alias_tail_rewritten : alias_tail_rewritten.error()) << '\n';
+        return 82;
+    }
+    constexpr std::string_view nested_alias = "group:\n  first: &ports [80, 443]\n  second: *ports # nested alias\n  # nested tail\nnext: 1\n";
+    auto nested_rewritten                   = y::detail::rewrite(nested_alias, "group:\n  first: [80, 443]\n  second: [80, 443, 8080]\nnext: 2\n");
+    if (!nested_rewritten || !occurs_once(*nested_rewritten, "# nested alias") || !occurs_once(*nested_rewritten, "# nested tail")) {
+        std::cerr << "nested alias: " << (nested_rewritten ? *nested_rewritten : nested_rewritten.error()) << '\n';
+        return 83;
+    }
+    auto alias_annotated = y::parse<YamlAnnotatedAlias>(alias_document);
+    if (!alias_annotated) return 70;
+    std::string alias_comments;
+    for (const auto& comment : alias_annotated->second.get_comments()) alias_comments += comment;
+    if (alias_comments.find("second") == std::string::npos) return 71;
+    constexpr std::string_view middle_alias = "first: &ports [80, 443]\nsecond: *ports # second\nthird: 1\n";
+    auto                       middle       = y::parse<YamlAnnotatedAlias>(middle_alias);
+    if (!middle || middle->second.get_comments().empty() || middle->third != 1) return 72;
+    *middle->second  = {80, 443, 8080};
+    auto middle_text = y::serialize(*middle);
+    auto middle_rewritten =
+        middle_text ? y::detail::rewrite(middle_alias, *middle_text) : std::expected<std::string, std::string>(std::unexpected(middle_text.error()));
+    if (!middle_rewritten || middle_rewritten->find("# second") == std::string::npos) {
+        std::cerr << "middle alias: " << (middle_rewritten ? *middle_rewritten : middle_rewritten.error()) << '\n';
+        return 73;
+    }
+    auto root_comment = y::serialize(r::annotated<int, "root comment">{2});
+    if (!root_comment || root_comment->find("root comment") == std::string::npos) return 21;
+    auto root_read = y::parse<r::annotated<int>>(*root_comment);
+    if (!root_read || *(*root_read) != 2 || root_read->get_comments().empty()) return 22;
+    auto seq_comment = y::serialize(std::vector<r::annotated<int, "item comment">>{2});
+    if (!seq_comment || seq_comment->find("item comment") == std::string::npos) return 23;
+    auto container_comment = y::serialize(
+        r::annotated<std::vector<int>, "sequence comment">{
+            {1, 2}
+    }
+    );
+    if (!container_comment) {
+        std::cerr << "root collection comment: " << container_comment.error() << '\n';
+        return 24;
+    }
+    if (container_comment->find("sequence comment") == std::string::npos) return 24;
+    auto root_collection = y::parse<r::annotated<std::vector<int>>>(*container_comment);
+    if (!root_collection || root_collection->get_comments().empty() || root_collection->storage() != std::vector<int>{1, 2}) return 32;
+    auto nested_comment = y::serialize(std::vector<r::annotated<std::vector<int>, "inner sequence">>{{{1, 2}}});
+    if (!nested_comment || nested_comment->find("inner sequence") == std::string::npos) return 31;
+    auto nested_collection = y::parse<std::vector<r::annotated<std::vector<int>>>>(*nested_comment);
+    if (!nested_collection || nested_collection->size() != 1 || (*nested_collection)[0].get_comments().empty()) return 33;
+    auto objects_with_collection = y::serialize(std::vector<YamlInnerCollection>{{}});
+    if (!objects_with_collection) {
+        std::cerr << "objects with collection: " << objects_with_collection.error() << '\n';
+        return 49;
+    }
+    auto read_objects_with_collection = y::parse<std::vector<YamlInnerCollection>>(*objects_with_collection);
+    if (!read_objects_with_collection || (*read_objects_with_collection)[0].values.get_comments().empty()) return 50;
+    std::vector<YamlInner> multi_field(1);
+    multi_field[0].value.set_comments({"first", "second"});
+    auto encoded_field_comments = y::serialize(multi_field);
+    if (!encoded_field_comments) {
+        std::cerr << "multiple sequence field comments: " << encoded_field_comments.error() << '\n';
+        return 54;
+    }
+    auto decoded_field_comments = y::parse<std::vector<YamlInner>>(*encoded_field_comments);
+    if (!decoded_field_comments || decoded_field_comments->empty()) return 55;
+    std::string field_comments;
+    for (const auto& comment : (*decoded_field_comments)[0].value.get_comments()) field_comments += comment;
+    if (field_comments.find("first") == std::string::npos || field_comments.find("second") == std::string::npos) return 56;
+    auto annotated_objects = y::serialize(std::vector<r::annotated<YamlInner, "item comment">>{{YamlInner{}}});
+    if (!annotated_objects) {
+        std::cerr << "annotated objects: " << annotated_objects.error() << '\n';
+        return 57;
+    }
+    auto parsed_annotated_objects = y::parse<std::vector<r::annotated<YamlInner>>>(*annotated_objects);
+    if (!parsed_annotated_objects || parsed_annotated_objects->empty() || (*parsed_annotated_objects)[0].get_comments().empty()
+        || (*parsed_annotated_objects)[0].storage().value.get_comments().empty())
+        return 58;
+    std::string item_comments, inner_comments;
+    for (const auto& comment : (*parsed_annotated_objects)[0].get_comments()) item_comments += comment;
+    for (const auto& comment : (*parsed_annotated_objects)[0].storage().value.get_comments()) inner_comments += comment;
+    if (item_comments.find("item comment") == std::string::npos || item_comments.find("default field comment") != std::string::npos
+        || inner_comments.find("default field comment") == std::string::npos || inner_comments.find("item comment") != std::string::npos)
+        return 59;
+    std::vector<r::annotated<YamlInner, "item comment">> multi_annotated{{YamlInner{}}};
+    multi_annotated[0].storage().value.set_comments({"first field", "second field"});
+    auto encoded_multi_annotated = y::serialize(multi_annotated);
+    if (!encoded_multi_annotated) {
+        std::cerr << "multiline annotated object: " << encoded_multi_annotated.error() << '\n';
+        return 62;
+    }
+    auto parsed_multi_annotated = y::parse<std::vector<r::annotated<YamlInner>>>(*encoded_multi_annotated);
+    if (!parsed_multi_annotated || parsed_multi_annotated->empty()) return 63;
+    std::string split_comments;
+    for (const auto& comment : (*parsed_multi_annotated)[0].storage().value.get_comments()) split_comments += comment;
+    if (split_comments.find("first field") == std::string::npos || split_comments.find("second field") == std::string::npos) return 64;
+    auto annotated_collection_objects = y::serialize(std::vector<r::annotated<YamlInnerCollection, "item comment">>{{YamlInnerCollection{}}});
+    if (!annotated_collection_objects) {
+        std::cerr << "annotated collection objects: " << annotated_collection_objects.error() << '\n';
+        return 60;
+    }
+    auto parsed_collection_objects = y::parse<std::vector<r::annotated<YamlInnerCollection>>>(*annotated_collection_objects);
+    if (!parsed_collection_objects || parsed_collection_objects->empty() || (*parsed_collection_objects)[0].get_comments().empty()
+        || (*parsed_collection_objects)[0].storage().values.get_comments().empty())
+        return 61;
+    return 0;
+}

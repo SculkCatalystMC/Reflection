@@ -7,283 +7,303 @@
 
 #pragma once
 
+#include "sculk/reflection/detail/adapters.hpp"
 #include "sculk/reflection/detail/enum.hpp"
-#include "sculk/reflection/json/detail/adapters.hpp"
+#include "sculk/reflection/json/options.hpp"
 
-#include <algorithm>
+#include <simdjson.h>
+
 #include <cmath>
-#include <cstdint>
+#include <expected>
 #include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 
-namespace glz {
+namespace sculk::reflection::json::detail {
 
-template <typename T>
-struct from<JSON, sculk::reflection::json::detail::object_view<T>> {
-    template <auto Options>
-    static void op(auto view, is_context auto&& ctx, auto&& it, auto end) {
-        constexpr auto Opts = ws_handled_off<Options>();
-        if constexpr (!check_ws_handled(Options)) {
-            if (skip_ws<Opts>(ctx, it, end)) return;
-        }
-        if (match_invalid_end<'{', Opts>(ctx, it, end) || enter_depth(ctx)) return;
-        using View           = sculk::reflection::json::detail::object_view<T>;
-        constexpr auto count = reflect<View>::size;
-        std::string    decoded_key;
-        if (skip_ws<Opts>(ctx, it, end)) return;
-        if (*it != '}') {
-            while (true) {
-                // Glaze's reflected-key lookup compares escaped spellings literally.
-                if (*it != '"') {
-                    ctx.error = error_code::expected_quote;
-                    return;
-                }
-                const auto    opening = it++;
-                const auto    start   = it;
-                std::uint64_t ascii{};
-                skip_string_view(ctx, it, end, ascii);
-                if (bool(ctx.error)) return;
-                std::string_view key{start, static_cast<std::size_t>(it - start)};
-                const bool       requires_decoding = std::ranges::any_of(key, [](unsigned char c) { return c == '\\' || c < 0x20; });
-                if (requires_decoding) {
-                    it = opening;
-                    decoded_key.clear();
-                    parse<JSON>::op<ws_handled<Opts>()>(decoded_key, ctx, it, end);
-                    key = decoded_key;
-                } else {
-                    if (validate_utf8_span<Opts>(ctx, start, it, ascii)) return;
-                    ++it;
-                    if (it == end) {
-                        ctx.error = error_code::unexpected_end;
-                        return;
-                    }
-                }
-                if (bool(ctx.error) || skip_ws<Opts>(ctx, it, end)) return;
-                if (match_invalid_end<':', Opts>(ctx, it, end) || skip_ws<Opts>(ctx, it, end)) return;
-                if constexpr (count == 0) {
-                    ctx.error = error_code::unknown_key;
-                    return;
-                } else {
-                    constexpr auto& info  = hash_info<View>;
-                    const auto      index = decode_hash_with_size<JSON, View, info, info.type>::op(key.data(), key.data() + key.size(), key.size());
-                    if (index >= count || reflect<View>::keys[index] != key) {
-                        ctx.error = error_code::unknown_key;
-                        return;
-                    }
-                    visit<count>([&]<std::size_t I>() { decode_field_value<Opts, ws_handled<Opts>(), View, I>(view, ctx, it, end); }, index);
-                    if (bool(ctx.error) || skip_ws<Opts>(ctx, it, end)) return;
-                }
-                if (*it == '}') break;
-                if (match_invalid_end<',', Opts>(ctx, it, end) || skip_ws<Opts>(ctx, it, end)) return;
-                if (*it == '}') {
-                    ctx.error = error_code::syntax_error;
-                    return;
-                }
-            }
-        }
-        ++it;
-        --ctx.depth;
+namespace aggregate = reflection::detail::aggregate::detail;
+using reflection::detail::adapters::field_name;
+using reflection::detail::adapters::map_traits;
+using reflection::detail::adapters::optional_traits;
+using reflection::detail::adapters::renamed_traits;
+using reflection::detail::adapters::sequence_traits;
+using reflection::detail::adapters::tuple_traits;
+using reflection::detail::adapters::unique_field_names;
+using reflection::detail::adapters::vector_bool_traits;
+
+inline std::unexpected<std::string> json_error(simdjson::error_code error) { return std::unexpected(std::string(simdjson::error_message(error))); }
+
+inline bool valid_number_token(std::string_view token) {
+    while (!token.empty() && (token.back() == ' ' || token.back() == '\t' || token.back() == '\r' || token.back() == '\n')) token.remove_suffix(1);
+    std::size_t i = 0;
+    if (i < token.size() && token[i] == '-') ++i;
+    if (i == token.size()) return false;
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    if (token[i] == '0') ++i;
+    else {
+        if (token[i] < '1' || token[i] > '9') return false;
+        while (i < token.size() && digit(token[i])) ++i;
     }
-};
-
-template <typename T>
-struct from<JSON, sculk::reflection::json::detail::tuple_view<T>> {
-    template <auto Options>
-    static void op(auto view, is_context auto&& ctx, auto&& it, auto end) {
-        constexpr auto Opts = ws_handled_off<Options>();
-        if constexpr (!check_ws_handled(Options)) {
-            if (skip_ws<Opts>(ctx, it, end)) return;
-        }
-        if (match_invalid_end<'[', Opts>(ctx, it, end) || enter_depth(ctx)) return;
-        constexpr auto size  = std::tuple_size_v<std::remove_cv_t<T>>;
-        std::size_t    count = 0;
-        if (skip_ws<Opts>(ctx, it, end)) return;
-        if (*it != ']') {
-            while (true) {
-                if (count == size) {
-                    ctx.error = error_code::invalid_length;
-                    return;
-                }
-                if constexpr (size > 0) {
-                    visit<size>(
-                        [&]<std::size_t I> {
-                            decltype(auto) item = sculk::reflection::json::detail::adapt(std::get<I>(*view.value));
-                            parse<JSON>::op<ws_handled<Opts>()>(item, ctx, it, end);
-                        },
-                        count
-                    );
-                }
-                if (bool(ctx.error) || skip_ws<Opts>(ctx, it, end)) return;
-                ++count;
-                if (*it == ']') break;
-                if (match_invalid_end<',', Opts>(ctx, it, end) || skip_ws<Opts>(ctx, it, end)) return;
-                if (*it == ']') {
-                    ctx.error = error_code::syntax_error;
-                    return;
-                }
-            }
-        }
-        if (count != size) {
-            ctx.error = error_code::invalid_length;
-            return;
-        }
-        ++it;
-        --ctx.depth;
+    if (i < token.size() && token[i] == '.') {
+        ++i;
+        const auto start = i;
+        while (i < token.size() && digit(token[i])) ++i;
+        if (i == start) return false;
     }
-};
+    if (i < token.size() && (token[i] == 'e' || token[i] == 'E')) {
+        ++i;
+        if (i < token.size() && (token[i] == '+' || token[i] == '-')) ++i;
+        const auto start = i;
+        while (i < token.size() && digit(token[i])) ++i;
+        if (i == start) return false;
+    }
+    return i == token.size();
+}
+
+inline std::expected<void, std::string> validate_ignored(simdjson::ondemand::value& input) {
+    simdjson::ondemand::json_type type;
+    if (auto error = input.type().get(type)) return json_error(error);
+    switch (type) {
+    case simdjson::ondemand::json_type::object: {
+        simdjson::ondemand::object object;
+        if (auto error = input.get_object().get(object)) return json_error(error);
+        for (auto field_result : object) {
+            simdjson::ondemand::field field;
+            if (auto error = std::move(field_result).get(field)) return json_error(error);
+            std::string_view key;
+            if (auto error = field.unescaped_key().get(key)) return json_error(error);
+            if (auto result = validate_ignored(field.value()); !result) return result;
+        }
+        return {};
+    }
+    case simdjson::ondemand::json_type::array: {
+        simdjson::ondemand::array array;
+        if (auto error = input.get_array().get(array)) return json_error(error);
+        for (auto item_result : array) {
+            simdjson::ondemand::value item;
+            if (auto error = std::move(item_result).get(item)) return json_error(error);
+            if (auto result = validate_ignored(item); !result) return result;
+        }
+        return {};
+    }
+    case simdjson::ondemand::json_type::number:
+        if (!valid_number_token(input.raw_json_token())) return std::unexpected("invalid JSON number");
+        return {};
+    case simdjson::ondemand::json_type::string: {
+        std::string_view text;
+        if (auto error = input.get_string().get(text)) return json_error(error);
+        return {};
+    }
+    case simdjson::ondemand::json_type::boolean: {
+        bool value{};
+        if (auto error = input.get_bool().get(value)) return json_error(error);
+        return {};
+    }
+    case simdjson::ondemand::json_type::null: {
+        bool value{};
+        if (auto error = input.is_null().get(value)) return json_error(error);
+        if (!value) return std::unexpected("invalid JSON null");
+        return {};
+    }
+    }
+    return std::unexpected("invalid JSON value");
+}
+
+template <typename T, typename Input, typename F>
+std::expected<void, std::string> read_value(T& target, Input& input, const deserialization_options& opts, F& formatter);
 
 template <typename T>
-struct from<JSON, sculk::reflection::json::detail::enum_view<T>> {
-    template <auto Opts>
-    static void op(auto view, is_context auto&& ctx, auto&& it, auto end) {
-        if constexpr (!check_ws_handled(Opts)) {
-            if (skip_ws<Opts>(ctx, it, end)) return;
+consteval bool is_optional_field() {
+    using V = std::remove_cvref_t<T>;
+    if constexpr (renamed_traits<V>::value) return is_optional_field<typename V::value_type>();
+    else return optional_traits<V>::value;
+}
+template <typename T>
+void reset_optional(T& target) {
+    using V = std::remove_cvref_t<T>;
+    if constexpr (renamed_traits<V>::value) reset_optional(target.storage());
+    else if constexpr (optional_traits<V>::value) target.reset();
+}
+
+template <typename T, typename Input>
+std::expected<void, std::string> read_integer(T& target, Input& input) {
+    using Wide = std::conditional_t<std::is_signed_v<T>, std::int64_t, std::uint64_t>;
+    Wide       number{};
+    const auto error = input.template get<Wide>().get(number);
+    if (error) return json_error(error);
+    if (!std::in_range<T>(number)) return std::unexpected("integer is outside the target type's range");
+    target = static_cast<T>(number);
+    return {};
+}
+
+template <typename T, typename Input, typename F>
+std::expected<void, std::string> read_value(T& target, Input& input, const deserialization_options& opts, F& formatter) {
+    using V = std::remove_cvref_t<T>;
+    if constexpr (renamed_traits<V>::value) {
+        return read_value(target.storage(), input, opts, formatter);
+    } else if constexpr (optional_traits<V>::value) {
+        bool is_null{};
+        if (auto error = input.is_null().get(is_null)) return json_error(error);
+        if (is_null) {
+            target.reset();
+            return {};
         }
-        if (*it == '"') {
-            std::string name;
-            parse<JSON>::op<ws_handled<Opts>()>(name, ctx, it, end);
-            if (bool(ctx.error) && ctx.error != error_code::end_reached) return;
-            auto result = sculk::reflection::enum_detail::from_name<std::remove_cv_t<T>>(name, false);
-            if (!result) {
-                ctx.error = error_code::unexpected_enum;
-                return;
-            }
-            *view.value = *result;
-        } else {
-            using U      = std::underlying_type_t<T>;
-            using Number = std::conditional_t<(sizeof(U) < sizeof(int)) || std::same_as<U, char>, int, U>;
-            Number value{};
-            parse<JSON>::op<ws_handled<Opts>()>(value, ctx, it, end);
-            if (bool(ctx.error) && ctx.error != error_code::end_reached) return;
-            if constexpr (!std::same_as<Number, U>) {
-                if (value < static_cast<int>(std::numeric_limits<U>::lowest()) || value > static_cast<int>(std::numeric_limits<U>::max())) {
-                    ctx.error = error_code::parse_number_failure;
-                    return;
+        if (!target) target.emplace();
+        return read_value(*target, input, opts, formatter);
+    } else if constexpr (std::same_as<V, bool>) {
+        if (auto error = input.get_bool().get(target)) return json_error(error);
+        return {};
+    } else if constexpr (std::is_integral_v<V>) {
+        return read_integer(target, input);
+    } else if constexpr (std::is_floating_point_v<V>) {
+        double number{};
+        if (auto error = input.get_double().get(number)) return json_error(error);
+        target = static_cast<V>(number);
+        if (!std::isfinite(number) || !std::isfinite(target)) return std::unexpected("number is outside the target type's range");
+        return {};
+    } else if constexpr (std::same_as<V, std::string>) {
+        std::string_view text;
+        if (auto error = input.get_string().get(text)) return json_error(error);
+        target.assign(text);
+        return {};
+    } else if constexpr (std::same_as<V, std::nullptr_t>) {
+        bool is_null{};
+        if (auto error = input.is_null().get(is_null)) return json_error(error);
+        if (!is_null) return std::unexpected("expected null");
+        target = nullptr;
+        return {};
+    } else if constexpr (std::is_enum_v<V>) {
+        simdjson::ondemand::json_type type;
+        if (auto error = input.type().get(type)) return json_error(error);
+        if (type == simdjson::ondemand::json_type::string) {
+            std::string_view text;
+            if (auto error = input.get_string().get(text)) return json_error(error);
+            auto value = enum_detail::from_name<V>(text, opts.enum_cast_case_sensitive);
+            if (!value) return std::unexpected("invalid enum name");
+            target = *value;
+            return {};
+        }
+        std::underlying_type_t<V> number{};
+        if (auto result = read_integer(number, input); !result) return result;
+        target = static_cast<V>(number);
+        return {};
+    } else if constexpr (sequence_traits<V>::value || vector_bool_traits<V>::value || tuple_traits<V>::value) {
+        simdjson::ondemand::array array;
+        if (auto error = input.get_array().get(array)) return json_error(error);
+        std::size_t index = 0;
+        for (auto item_result : array) {
+            simdjson::ondemand::value item;
+            if (auto error = std::move(item_result).get(item)) return json_error(error);
+            std::expected<void, std::string> status;
+            if constexpr (vector_bool_traits<V>::value) {
+                bool value{};
+                status = read_value(value, item, opts, formatter);
+                if (status) {
+                    if (index < target.size()) target[index] = value;
+                    else target.push_back(value);
                 }
-            }
-            *view.value = static_cast<T>(value);
-        }
-    }
-};
-
-template <typename T>
-struct from<JSON, sculk::reflection::json::detail::float_view<T>> {
-    template <auto Opts>
-    static void op(auto view, is_context auto&& ctx, auto&& it, auto end) {
-        parse<JSON>::op<Opts>(*view.value, ctx, it, end);
-        if ((!bool(ctx.error) || ctx.error == error_code::end_reached) && !std::isfinite(*view.value)) ctx.error = error_code::parse_number_failure;
-    }
-};
-
-template <typename T>
-struct from<JSON, sculk::reflection::json::detail::sequence_view<T>> {
-    template <auto Options>
-    static void op(auto view, is_context auto&& ctx, auto&& it, auto end) {
-        constexpr auto Opts = ws_handled_off<Options>();
-        if constexpr (!check_ws_handled(Options)) {
-            if (skip_ws<Opts>(ctx, it, end)) return;
-        }
-        if (match_invalid_end<'[', Opts>(ctx, it, end) || enter_depth(ctx)) return;
-        using V            = std::remove_cv_t<T>;
-        auto&       result = *view.value;
-        std::size_t count  = 0;
-        if (skip_ws<Opts>(ctx, it, end)) return;
-        if (*it != ']') {
-            while (true) {
-                if constexpr (sculk::reflection::json::detail::sequence_traits<V>::dynamic) {
-                    if (count == result.size()) result.emplace_back();
-                } else if (count == result.size()) {
-                    ctx.error = error_code::exceeded_static_array_size;
-                    return;
+            } else if constexpr (sequence_traits<V>::value) {
+                if constexpr (sequence_traits<V>::dynamic) {
+                    if (index == target.size()) target.emplace_back();
+                } else if (index == target.size()) {
+                    return std::unexpected("array is too long");
                 }
-                decltype(auto) item = sculk::reflection::json::detail::adapt(result[count]);
-                parse<JSON>::op<ws_handled<Opts>()>(item, ctx, it, end);
-                if (bool(ctx.error) || skip_ws<Opts>(ctx, it, end)) return;
-                ++count;
-                if (*it == ']') break;
-                if (match_invalid_end<',', Opts>(ctx, it, end) || skip_ws<Opts>(ctx, it, end)) return;
-                if (*it == ']') {
-                    ctx.error = error_code::syntax_error;
-                    return;
-                }
+                status = read_value(target[index], item, opts, formatter);
+            } else {
+                if (index >= std::tuple_size_v<V>) return std::unexpected("array is too long");
+                [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    ((index == I ? static_cast<void>(status = read_value(std::get<I>(target), item, opts, formatter)) : void()), ...);
+                }(std::make_index_sequence<std::tuple_size_v<V>>{});
             }
+            if (!status) return status;
+            ++index;
         }
-        if constexpr (sculk::reflection::json::detail::sequence_traits<V>::dynamic) {
-            result.erase(result.begin() + static_cast<typename V::difference_type>(count), result.end());
-        } else {
-            if (count != result.size()) {
-                ctx.error = error_code::invalid_length;
-                return;
-            }
+        if constexpr (vector_bool_traits<V>::value || (sequence_traits<V>::value && requires { target.resize(index); })) {
+            target.resize(index);
+        } else if constexpr (sequence_traits<V>::value) {
+            if (index != target.size()) return std::unexpected("array is too short");
+        } else if constexpr (tuple_traits<V>::value) {
+            if (index != std::tuple_size_v<V>) return std::unexpected("array is too short");
         }
-        ++it;
-        --ctx.depth;
-    }
-};
-
-template <typename T>
-struct from<JSON, sculk::reflection::json::detail::optional_view<T>> {
-    template <auto Opts>
-    static void op(auto view, is_context auto&& ctx, auto&& it, auto end) {
-        if constexpr (!check_ws_handled(Opts)) {
-            if (skip_ws<Opts>(ctx, it, end)) return;
-        }
-        if (*it == 'n') {
-            std::nullptr_t null{};
-            parse<JSON>::op<ws_handled<Opts>()>(null, ctx, it, end);
-            if (!bool(ctx.error) || ctx.error == error_code::end_reached) view.value->reset();
-        } else {
-            if (!*view.value) view.value->emplace();
-            decltype(auto) item = sculk::reflection::json::detail::adapt(**view.value);
-            parse<JSON>::op<ws_handled<Opts>()>(item, ctx, it, end);
-        }
-    }
-};
-
-template <typename T>
-struct from<JSON, sculk::reflection::json::detail::map_view<T>> {
-    template <auto Options>
-    static void op(auto view, is_context auto&& ctx, auto&& it, auto end) {
-        constexpr auto Opts = ws_handled_off<Options>();
-        if constexpr (!check_ws_handled(Options)) {
-            if (skip_ws<Opts>(ctx, it, end)) return;
-        }
-        if (match_invalid_end<'{', Opts>(ctx, it, end) || enter_depth(ctx)) return;
-        using V  = std::remove_cv_t<T>;
+        return {};
+    } else if constexpr (map_traits<V>::value) {
+        simdjson::ondemand::object object;
+        if (auto error = input.get_object().get(object)) return json_error(error);
         V result = [&] {
-            if constexpr (requires { view.value->key_comp(); }) return V(view.value->key_comp(), view.value->get_allocator());
-            else return V(0, view.value->hash_function(), view.value->key_eq(), view.value->get_allocator());
+            if constexpr (requires { target.key_comp(); }) return V(target.key_comp(), target.get_allocator());
+            else return V(0, target.hash_function(), target.key_eq(), target.get_allocator());
         }();
-        if (skip_ws<Opts>(ctx, it, end)) return;
-        if (*it != '}') {
-            while (true) {
-                std::string key;
-                parse<JSON>::op<ws_handled<Opts>()>(key, ctx, it, end);
-                if (bool(ctx.error) || skip_ws<Opts>(ctx, it, end)) return;
-                if (match_invalid_end<':', Opts>(ctx, it, end) || skip_ws<Opts>(ctx, it, end)) return;
-                auto [position, inserted] = result.try_emplace(std::move(key));
-                if (!inserted) {
-                    ctx.error = error_code::syntax_error;
-                    return;
-                }
-                decltype(auto) item = sculk::reflection::json::detail::adapt(position->second);
-                parse<JSON>::op<ws_handled<Opts>()>(item, ctx, it, end);
-                if (bool(ctx.error) || skip_ws<Opts>(ctx, it, end)) return;
-                if (*it == '}') break;
-                if (match_invalid_end<',', Opts>(ctx, it, end) || skip_ws<Opts>(ctx, it, end)) return;
-                if (*it == '}') {
-                    ctx.error = error_code::syntax_error;
-                    return;
-                }
-            }
+        std::unordered_set<std::string> names;
+        for (auto field_result : object) {
+            simdjson::ondemand::field field;
+            if (auto error = std::move(field_result).get(field)) return json_error(error);
+            std::string_view key;
+            if (auto error = field.unescaped_key().get(key)) return json_error(error);
+            if (!names.emplace(key).second) return std::unexpected("duplicate map key");
+            bool is_null{};
+            if (auto error = field.value().is_null().get(is_null)) return json_error(error);
+            if (is_null) continue;
+            auto [position, inserted] = result.try_emplace(std::string(key));
+            if (!inserted) return std::unexpected("duplicate map key");
+            if (auto status = read_value(position->second, field.value(), opts, formatter); !status) return status;
         }
-        ++it;
-        --ctx.depth;
-        *view.value = std::move(result);
+        target = std::move(result);
+        return {};
+    } else if constexpr (std::is_aggregate_v<V> && std::is_class_v<V>) {
+        simdjson::ondemand::object object;
+        if (auto error = input.get_object().get(object)) return json_error(error);
+        auto                    fields = aggregate::fields(target);
+        constexpr auto          count  = aggregate::count<V>();
+        std::array<bool, count> seen{};
+        static_assert(unique_field_names<V>(std::make_index_sequence<count>{}), "JSON reflection fields must have distinct names");
+        auto names = reflection::detail::adapters::formatted_field_names<V>(formatter, std::make_index_sequence<count>{});
+        if (!names) return std::unexpected(names.error());
+        for (auto field_result : object) {
+            simdjson::ondemand::field field;
+            if (auto error = std::move(field_result).get(field)) return json_error(error);
+            std::string_view key;
+            if (auto error = field.unescaped_key().get(key)) return json_error(error);
+            bool                             matched = false;
+            std::expected<void, std::string> status;
+            [&]<std::size_t... I>(std::index_sequence<I...>) {
+                ((key == (*names)[I] ? static_cast<void>(
+                                           matched = true,
+                                           seen[I] = true,
+                                           [&] {
+                                               bool is_null{};
+                                               if (auto error = field.value().is_null().get(is_null)) status = json_error(error);
+                                               else if (is_null) {
+                                                   reset_optional(*aggregate::pointer_at<I>(fields));
+                                                   if constexpr (!is_optional_field<decltype(*aggregate::pointer_at<I>(fields))>()) seen[I] = false;
+                                               } else status = read_value(*aggregate::pointer_at<I>(fields), field.value(), opts, formatter);
+                                           }()
+                                       )
+                                     : void()),
+                 ...);
+            }(std::make_index_sequence<count>{});
+            if (!matched) {
+                if (opts.check_unknown_fields) return std::unexpected("unknown object field: " + std::string(key));
+                if (auto result = validate_ignored(field.value()); !result) return result;
+            }
+            if (!status) return status;
+        }
+        std::expected<void, std::string> missing_status;
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            (([&] {
+                 if (seen[I]) return;
+                 auto& field = *aggregate::pointer_at<I>(fields);
+                 if constexpr (is_optional_field<decltype(field)>()) reset_optional(field);
+                 else if (opts.check_missing_fields && missing_status) missing_status = std::unexpected("missing field: " + (*names)[I]);
+             }()),
+             ...);
+        }(std::make_index_sequence<count>{});
+        return missing_status;
+    } else {
+        static_assert(!sizeof(V), "This type is not supported by JSON reflection");
     }
-};
+}
 
-} // namespace glz
+} // namespace sculk::reflection::json::detail

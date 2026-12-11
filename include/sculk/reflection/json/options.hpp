@@ -1,0 +1,51 @@
+// Copyright © 2026 SculkCatalystMC. All rights reserved.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not
+// distributed with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// SPDX-License-Identifier: MPL-2.0
+
+#pragma once
+
+#include <cstdint>
+
+namespace sculk::reflection::json {
+
+/** @brief Configure JSON serialization. */
+struct serialization_options {
+    /// @brief Indentation width; negative values produce compact JSON.
+    int indent = -1;
+    /// @brief Escape non-ASCII characters using JSON Unicode escapes.
+    bool ensure_ascii = false;
+    /// @brief Include null-valued object fields and map entries.
+    bool keep_null = false;
+    /// @brief Serialize registered enum names instead of numeric values.
+    bool enum_cast_prefer_string = false;
+};
+
+/** @brief Configure JSON deserialization. */
+struct deserialization_options {
+    /// @brief Reject unknown fields in reflected objects.
+    bool check_unknown_fields = false;
+    /// @brief Reject missing non-optional fields.
+    bool check_missing_fields = false;
+    /// @brief Match enum names case-sensitively.
+    bool enum_cast_case_sensitive = false;
+};
+
+/** @brief Configure file loading and optional rewriting. */
+struct load_options {
+    enum class policy : std::uint8_t {
+        always_rewrite    = 0,
+        rewrite_on_format = 1,
+        rewrite_on_error  = 2,
+        never_rewrite     = 3,
+    };
+
+    deserialization_options deserialize{};
+    serialization_options   serialize{};
+    bool                    create_if_missing = true;
+    policy                  rewrite_condition = policy::always_rewrite;
+};
+
+} // namespace sculk::reflection::json

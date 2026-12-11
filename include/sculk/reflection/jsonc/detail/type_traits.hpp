@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #pragma once
+#include "sculk/reflection/detail/adapters.hpp"
 #include "sculk/reflection/jsonc/detail/serializer.hpp"
 #include "sculk/reflection/ranged.hpp"
 #include <array>
@@ -246,9 +247,7 @@ constexpr bool is_key_formatter_v = requires(F f, std::string_view sv) {
 };
 
 template <typename F>
-constexpr bool is_error_handler_v = requires(F f, std::string_view sv) {
-    { f(sv) } -> std::same_as<void>;
-};
+constexpr bool is_error_handler_v = reflection::detail::adapters::error_handler<F>;
 
 } // namespace jsonc::traits
 

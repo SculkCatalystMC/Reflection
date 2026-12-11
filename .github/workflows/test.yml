@@ -44,20 +44,23 @@ jobs:
             else
               export CXX="$compiler"
             fi
-            for backend in core json jsonc both; do
+            for backend in core json jsonc yaml all; do
               json=OFF
               jsonc=OFF
+              yaml=OFF
               case "$backend" in
                 json) json=ON ;;
                 jsonc) jsonc=ON ;;
-                both) json=ON; jsonc=ON ;;
+                yaml) yaml=ON ;;
+                all) json=ON; jsonc=ON; yaml=ON ;;
               esac
               echo "::group::$compiler / $backend"
-              cmake -S . -B "build-$compiler" -DREFLECTION_BUILD_TESTS=ON \
+              cmake -S . -B "build-$compiler-$backend" -DREFLECTION_BUILD_TESTS=ON \
                 -DREFLECTION_ENABLE_JSON="$json" -DREFLECTION_ENABLE_JSONC="$jsonc" \
+                -DREFLECTION_ENABLE_YAML="$yaml" \
                 -DCMAKE_BUILD_TYPE=Release
-              cmake --build "build-$compiler" --config Release --parallel 2
-              ctest --test-dir "build-$compiler" -C Release --output-on-failure --no-tests=error
+              cmake --build "build-$compiler-$backend" --config Release --parallel 2
+              ctest --test-dir "build-$compiler-$backend" -C Release --output-on-failure --no-tests=error
               echo "::endgroup::"
             done
           done

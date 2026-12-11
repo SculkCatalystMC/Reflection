@@ -17,7 +17,7 @@ namespace sculk::reflection::jsonc {
 namespace detail {
 
 template <bool O, bool A, typename T, typename F>
-std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const options& opts, F& formatter) {
+std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const serialization_options& opts, F& formatter) {
     using J = basic_jsonc<O, A>;
     using V = std::remove_cvref_t<T>;
     if constexpr (reflection::concepts::is_arithmetic<V>) {
@@ -121,6 +121,7 @@ std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const 
         for (const auto& [key, element] : t) {
             auto value = serialize_value<O, A>(element, opts, formatter);
             if (!value) { return std::unexpected(value.error()); }
+            if (value->is_null() && !opts.keep_null) { continue; }
             auto name   = type_to_string(key);
             auto exists = result.contains(name);
             if (!exists) { return std::unexpected(exists.error().message()); }

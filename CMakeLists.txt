@@ -7,7 +7,8 @@ include(CMakePackageConfigHelpers)
 
 option(REFLECTION_BUILD_TESTS "Build test executable" OFF)
 option(REFLECTION_ENABLE_JSONC "Enable JSONC reflection with libjsonc" OFF)
-option(REFLECTION_ENABLE_JSON "Enable JSON reflection with Glaze" OFF)
+option(REFLECTION_ENABLE_JSON "Enable JSON reflection with simdjson" OFF)
+option(REFLECTION_ENABLE_YAML "Enable YAML reflection with libfyaml" OFF)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,29 +47,78 @@ if(NOT MSVC)
 endif()
 
 if(REFLECTION_ENABLE_JSON)
-    if(CMAKE_VERSION VERSION_LESS 3.31)
-        message(FATAL_ERROR "The Glaze JSON backend requires CMake 3.31 or newer")
-    endif()
-
     include(FetchContent)
     FetchContent_Declare(
-        glaze
-        GIT_REPOSITORY https://github.com/stephenberry/glaze.git
-        GIT_TAG 43b175e7446862b84ed07b2e5f5138433777680e
+        simdjson
+        GIT_REPOSITORY https://github.com/simdjson/simdjson.git
+        GIT_TAG v5.4.1
     )
-    FetchContent_MakeAvailable(glaze)
+
+    function(reflection_fetch_simdjson)
+        set(BUILD_SHARED_LIBS OFF)
+        set(BUILD_TESTING OFF)
+        set(SIMDJSON_INSTALL ON)
+        set(SIMDJSON_DEVELOPER_MODE OFF)
+        set(SIMDJSON_BUILD_TOOLS OFF)
+        set(SIMDJSON_BUILD_STATIC_LIB OFF)
+        set(SIMDJSON_ALLOW_TRAILING_COMMAS OFF)
+        set(SIMDJSON_ENABLE_NAN_INF OFF)
+        FetchContent_MakeAvailable(simdjson)
+        set(simdjson_SOURCE_DIR "${simdjson_SOURCE_DIR}" PARENT_SCOPE)
+    endfunction()
+
+    reflection_fetch_simdjson()
+    get_target_property(reflection_simdjson_type simdjson::simdjson TYPE)
+
+    if(NOT reflection_simdjson_type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "Reflection requires a static simdjson target")
+    endif()
 
     add_library(reflection_json INTERFACE)
     add_library(reflection::json ALIAS reflection_json)
     set_target_properties(reflection_json PROPERTIES EXPORT_NAME json)
-    target_link_libraries(reflection_json INTERFACE reflection::reflection $<BUILD_INTERFACE:glaze::glaze>)
-    target_include_directories(reflection_json INTERFACE $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps>)
+    target_link_libraries(reflection_json INTERFACE reflection::reflection
+        $<BUILD_INTERFACE:simdjson::simdjson>
+        $<INSTALL_INTERFACE:simdjson::simdjson>)
+endif()
 
-    target_compile_options(reflection_json INTERFACE
-        $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/Zc:preprocessor>
-        $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/permissive->
-        $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/Zc:lambda>
+if(REFLECTION_ENABLE_YAML)
+    enable_language(C)
+    include(FetchContent)
+    FetchContent_Declare(
+        libfyaml
+        GIT_REPOSITORY https://github.com/pantoniou/libfyaml.git
+        GIT_TAG v1.0.0-rc2
     )
+
+    function(reflection_fetch_libfyaml)
+        set(BUILD_SHARED_LIBS OFF)
+        set(BUILD_TESTING OFF)
+        set(ENABLE_GENERIC OFF)
+        set(ENABLE_REFLECTION OFF)
+        set(ENABLE_NETWORK OFF)
+        set(ENABLE_PYTHON_BINDINGS OFF)
+        set(LIBFYAML_ENABLE_TAGS OFF)
+        FetchContent_MakeAvailable(libfyaml)
+        set_property(DIRECTORY "${libfyaml_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+        set_target_properties(fy-tool fyaml_static PROPERTIES EXCLUDE_FROM_ALL TRUE)
+        set(libfyaml_SOURCE_DIR "${libfyaml_SOURCE_DIR}" PARENT_SCOPE)
+    endfunction()
+
+    reflection_fetch_libfyaml()
+    get_target_property(reflection_libfyaml_type libfyaml::libfyaml TYPE)
+
+    if(NOT reflection_libfyaml_type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "Reflection requires a static libfyaml target")
+    endif()
+
+    set_target_properties(fyaml PROPERTIES PUBLIC_HEADER "${libfyaml_SOURCE_DIR}/include/libfyaml.h")
+    add_library(reflection_yaml INTERFACE)
+    add_library(reflection::yaml ALIAS reflection_yaml)
+    set_target_properties(reflection_yaml PROPERTIES EXPORT_NAME yaml)
+    target_link_libraries(reflection_yaml INTERFACE reflection::reflection
+        $<BUILD_INTERFACE:libfyaml::libfyaml>
+        $<INSTALL_INTERFACE:reflection::fyaml>)
 endif()
 
 if(REFLECTION_ENABLE_JSONC)
@@ -95,7 +145,22 @@ if(REFLECTION_ENABLE_JSONC)
         GIT_REPOSITORY https://github.com/SculkCatalystMC/libjsonc.git
         GIT_TAG 4e11506ea6dabbeca8d83c8a61b57a381de28caf
     )
-    FetchContent_MakeAvailable(libjsonc)
+
+    function(reflection_fetch_libjsonc)
+        set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+        set(BUILD_SHARED_LIBS OFF)
+        set(BUILD_TESTING OFF)
+        set(JSONC_BUILD_C_API OFF)
+        set(JSONC_BUILD_SHARED_LIBRARY OFF)
+        set(JSONC_NO_EXCEPTION OFF)
+        set(JSONC_ENABLE_TEST OFF)
+        set(JSONC_BUILD_JSON_COMPARISON_BENCHMARK OFF)
+        FetchContent_MakeAvailable(libjsonc)
+        set(libjsonc_SOURCE_DIR "${libjsonc_SOURCE_DIR}" PARENT_SCOPE)
+        set(tsl_ordered_map_SOURCE_DIR "${tsl_ordered_map_SOURCE_DIR}" PARENT_SCOPE)
+    endfunction()
+
+    reflection_fetch_libjsonc()
 
     if(NOT TARGET libjsonc::libjsonc AND NOT TARGET libjsonc)
         message(FATAL_ERROR "libjsonc fetch failed or target is unavailable.")
@@ -127,8 +192,25 @@ if(REFLECTION_BUILD_TESTS)
         target_link_libraries(reflection_tests PRIVATE reflection::json)
     endif()
 
+    if(REFLECTION_ENABLE_YAML)
+        target_sources(reflection_tests PRIVATE test/test_yaml.cpp)
+        target_compile_definitions(reflection_tests PRIVATE REFLECTION_TEST_YAML)
+        target_link_libraries(reflection_tests PRIVATE reflection::yaml)
+    endif()
+
     add_test(NAME reflection_tests COMMAND reflection_tests)
     set_tests_properties(reflection_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+
+    add_test(NAME reflection_header_install
+        COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DINSTALL_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
+        "-DCONFIG=$<CONFIG>"
+        "-DENABLE_JSON=${REFLECTION_ENABLE_JSON}"
+        "-DENABLE_JSONC=${REFLECTION_ENABLE_JSONC}"
+        "-DENABLE_YAML=${REFLECTION_ENABLE_YAML}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test/check_header_install.cmake")
 
     if(MSVC)
         target_compile_options(reflection_tests PRIVATE /EHsc)
@@ -152,11 +234,18 @@ endif()
 
 install(TARGETS reflection EXPORT reflectionTargets)
 
-install(DIRECTORY include/
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-)
+file(GLOB reflection_core_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/sculk/reflection/*.hpp")
+install(FILES ${reflection_core_headers}
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/sculk/reflection
+    COMPONENT reflection-headers)
+install(DIRECTORY include/sculk/reflection/detail include/sculk/reflection/utils
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/sculk/reflection
+    COMPONENT reflection-headers)
 
 if(REFLECTION_ENABLE_JSONC)
+    install(DIRECTORY include/sculk/reflection/jsonc
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/sculk/reflection
+        COMPONENT reflection-headers)
     install(TARGETS reflection_jsonc EXPORT reflectionTargets)
     install(DIRECTORY "${libjsonc_SOURCE_DIR}/include/sculk/jsonc"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps/sculk"
@@ -177,11 +266,23 @@ if(REFLECTION_ENABLE_JSONC)
 endif()
 
 if(REFLECTION_ENABLE_JSON)
+    install(DIRECTORY include/sculk/reflection/json
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/sculk/reflection
+        COMPONENT reflection-headers)
     install(TARGETS reflection_json EXPORT reflectionTargets)
-    install(DIRECTORY "${glaze_SOURCE_DIR}/include/glaze"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/reflection-deps"
-    )
-    install(FILES "${glaze_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME glaze.txt)
+    install(DIRECTORY "${simdjson_SOURCE_DIR}/include/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(FILES "${simdjson_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME simdjson.txt)
+endif()
+
+if(REFLECTION_ENABLE_YAML)
+    install(DIRECTORY include/sculk/reflection/yaml
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/sculk/reflection
+        COMPONENT reflection-headers)
+    install(TARGETS reflection_yaml fyaml EXPORT reflectionTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(DIRECTORY "${libfyaml_SOURCE_DIR}/include/libfyaml" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(FILES "${libfyaml_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/reflection/licenses" RENAME libfyaml.txt)
 endif()
 
 install(EXPORT reflectionTargets

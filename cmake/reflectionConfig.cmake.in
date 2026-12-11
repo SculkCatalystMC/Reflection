@@ -1,3 +1,22 @@
-@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+
+if(@REFLECTION_ENABLE_JSON@)
+    find_dependency(simdjson CONFIG)
+    get_target_property(_reflection_simdjson_type simdjson::simdjson TYPE)
+
+    if(NOT _reflection_simdjson_type STREQUAL "STATIC_LIBRARY")
+        set(reflection_FOUND FALSE)
+        set(reflection_NOT_FOUND_MESSAGE "Reflection requires a static simdjson target")
+        return()
+    endif()
+
+    unset(_reflection_simdjson_type)
+endif()
+
+if(@REFLECTION_ENABLE_YAML@ AND NOT WIN32)
+    find_dependency(Threads)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/reflectionTargets.cmake")
+
+@PACKAGE_INIT@

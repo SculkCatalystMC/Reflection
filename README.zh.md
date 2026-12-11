@@ -2,170 +2,76 @@
 
 [English](README.md)
 
-> 🧩 C++23 纯头文件反射库
+Reflection 是一个 **C++23 纯头反射库**，用于在 C++ 结构与结构化数据或文件之间进行映射。
+反射核心和格式适配层均为纯头代码；具体格式可以依赖需要编译和链接的外部后端。
 
-一个基于 C++23 的纯头文件反射库，面向强类型数据映射与易于扩展的元编程工作流。
+使用普通 C++ 聚合类型定义结构，通过按需启用的格式适配层读写数据。各格式相互独立、默认
+关闭；后续可以增加新的适配层和后端，而不必让核心依赖所有格式。
 
-核心默认不启用任何格式后端；JSONC 和严格 JSON 后端可分别启用。
+## 支持的格式
 
-它适合以配置为中心的开发方式：
+| 格式                        | 后端                                                          | 后端类型 | CMake 选项                | CMake 目标          |
+| --------------------------- | ------------------------------------------------------------- | -------- | ------------------------- | ------------------- |
+| JSON                        | [simdjson](https://github.com/simdjson/simdjson) 5.4.1        | 静态库   | `REFLECTION_ENABLE_JSON`  | `reflection::json`  |
+| JSON with Comments（JSONC） | [libjsonc](https://github.com/SculkCatalystMC/libjsonc) 2.0.0 | 纯头文件 | `REFLECTION_ENABLE_JSONC` | `reflection::jsonc` |
+| YAML                        | [libfyaml](https://github.com/pantoniou/libfyaml) 1.0.0-rc2   | 静态库   | `REFLECTION_ENABLE_YAML`  | `reflection::yaml`  |
 
-- 用普通 C++ 结构体定义配置。
-- 从 JSON/JSONC 反序列化到强类型对象。
-- 将对象序列化回 JSON/JSONC。
-- 通过可配置策略保留注释与格式行为。
-- 支持 CMake 集成。
+**后端类型**描述格式实现的提供方式：
 
-## ✨ 特性
+- **纯头：**通过头文件使用后端，无需单独编译或链接后端库。
+- **静态库：**后端需要编译并静态链接。因此启用 JSON 或 YAML 时需要构建对应后端，但运行时
+  不需要单独提供 simdjson 或 libfyaml 动态库。
+- **内置：**格式后端由本库自身实现，不依赖外部后端。当前**没有内置格式后端**。
 
-- 纯头文件，无需构建主库二进制。
-- C++23。
-- 内置 JSON 与 JSONC 文件读写支持。
-- 面向聚合类型的强类型映射。
-- 字段注释：`annotated<T, ...>`。
-- 字段重命名：`renamed<T, "alias">`。
-- 数值约束：`ranged<T, Min, Max>`。
-- 自定义类型序列化：特化 `sculk::reflection::jsonc::serializer<T>`。
-- 支持格式化/恢复等回写策略。
+所有格式选项默认均为 `OFF`，核心目标 `reflection::reflection` 不依赖任何格式后端。
+目前仅实现表中列出的格式；后续支持新格式时可继续扩充表格。
 
-## 📁 项目结构
+## 环境与集成
 
-- `include/`: 公共头文件
-- `include/sculk/reflection/json/reflection.hpp`: JSON 公共接口；`json/detail/` 存放内部实现
-- `include/sculk/reflection/jsonc/reflection.hpp`: JSONC 公共接口；`jsonc/detail/` 存放内部实现
-- `test/`: 示例与测试
-- `CMakeLists.txt`: CMake 构建入口
+- C++23，以及支持的 MSVC、Clang 或 GCC 编译器。
+- 使用项目 CMake 配置时需要 CMake 3.20 或更高版本；启用的后端可能有额外构建要求。
+- 启用 YAML 时，需要 C 编译器来构建 libfyaml。
 
-## 📦 依赖
-
-当前仓库使用：
-
-- `libjsonc` 2.0.0 开发版提交 `4e11506ea6dabbeca8d83c8a61b57a381de28caf`
-- Glaze 9.1.0 提交 `43b175e7446862b84ed07b2e5f5138433777680e`（JSON 后端）
-
-开启 `REFLECTION_ENABLE_JSONC=ON` 时拉取 libjsonc，开启 `REFLECTION_ENABLE_JSON=ON` 时拉取 Glaze；
-核心目标不依赖任何后端。Glaze 后端要求 CMake 3.31+、GCC 13+、Clang 19+、MSVC 14.50+（VS 2026）
-或较新的 Apple Clang。
-
-聚合字段反射依赖 MSVC、Clang 或 GCC，最多支持 100 个字段，适用于不包含基类、C 数组、引用字段、
-位字段或联合体的简单聚合类型。字段名提取要求类型具有外部链接；局部类型或匿名命名空间中的类型不具备可移植性。
-不支持的聚合类型可能无法编译。普通聚合字段无需注册。
-
-## 🚀 快速开始
-
-### 引入头文件
-
-```cpp
-#include "sculk/reflection/jsonc/reflection.hpp"
-```
-
-### 最小示例
-
-```cpp
-#include "sculk/reflection/jsonc/reflection.hpp"
-
-struct AppConfig {
-    sculk::reflection::annotated<std::string, "host 注释"> host{"127.0.0.1"};
-    sculk::reflection::ranged<int, 1, 65535>                port{8080};
-    sculk::reflection::renamed<std::string, "log-level">   level{"Info"};
-    bool                                                     enable_metrics{true};
-};
-
-int main() {
-    AppConfig cfg{};
-
-    sculk::reflection::jsonc::options opts{};
-    opts.indent = 4;
-    opts.allow_trailing_comma = true;
-    opts.keep_extra_comments = true;
-
-    // 文件存在时读取，不存在时生成默认配置
-    auto loaded = sculk::reflection::jsonc::load_file(cfg, "./config.jsonc", opts);
-    if (!loaded) { return 1; }
-
-    // 主动保存
-    auto saved = sculk::reflection::jsonc::save_file(cfg, "./config.jsonc", opts);
-    if (!saved) { return 1; }
-}
-```
-
-JSONC 可通过 `serialize<true>(value)` 和 `save_file<true>(value, path)` 对对象键排序；
-`load_file<true>(value, path)` 使用排序对象，并在回写策略允许回写时按排序结果写入文件。
-默认 `SortKeys = false` 保留插入顺序。第二个模板参数 `AllowComments` 控制注释支持。
-
-## 🛠️ 自定义序列化
-
-```cpp
-struct UserId {
-    int value{};
-};
-
-namespace sculk::reflection::jsonc {
-template <>
-struct serializer<UserId> {
-    static int to_signed(const UserId& v) { return v.value; }
-    static std::optional<UserId> from_signed(int v) { return UserId{v}; }
-};
-} // namespace sculk::reflection::jsonc
-```
-
-## 枚举名称
-
-枚举名称通过 MSVC、Clang 和 GCC 的编译器签名提取。普通枚举默认扫描 −128 到 127；未显式注册的范围外值序列化为数字，
-未知名称的字符串反序列化会失败。自动提取支持 ASCII 标识符；其他名称或编译器限制可通过显式注册解决。
-相同值的枚举别名无法自动区分。
-
-通过特化 `enum_traits` 可调整范围、显式注册名称或启用 flags：
-
-```cpp
-enum class Color { red = 1000, blue = 1001 };
-template <>
-struct sculk::reflection::enum_traits<Color> : sculk::reflection::enum_defaults {
-    static constexpr int min = 1000;
-    static constexpr int max = 1001;
-};
-
-enum class Permission : unsigned { read = 1, write = 2, both = 3 };
-template <>
-struct sculk::reflection::enum_traits<Permission> : sculk::reflection::enum_defaults {
-    static constexpr bool is_flags = true;
-    static constexpr auto entries = std::array{
-        std::pair{Permission::both, std::string_view{"both"}}
-    };
-};
-```
-
-显式注册优先，其他值仍在扫描范围内自动识别。显式项会覆盖值相同或名称相同（忽略 ASCII 大小写）的自动项；
-被覆盖的名称或值不再自动识别，即使开启大小写敏感匹配也是如此。显式项的值和名称均不可重复，名称不可为空。
-flags 名称不能包含 `|`，组合值使用该符号分隔；flags 自动扫描单独的位和零值，不扫描组合值。
-含未知位的 flags 无法表示为名称。不区分大小写的匹配仅折叠 ASCII 字母。
-原有的 `magic_enum::customize::enum_range` 特化需要迁移到 `enum_traits`。
-
-## 🔧 CMake 集成
-
-### FetchContent（推荐）
+添加项目之前，启用需要的格式：
 
 ```cmake
 include(FetchContent)
 
-set(REFLECTION_ENABLE_JSONC ON CACHE BOOL "Enable JSONC reflection")
+set(REFLECTION_ENABLE_JSON ON CACHE BOOL "")
+set(REFLECTION_ENABLE_JSONC ON CACHE BOOL "")
+set(REFLECTION_ENABLE_YAML ON CACHE BOOL "")
+
 FetchContent_Declare(
     reflection
-    GIT_REPOSITORY https://github.com/SculkCatalystMC/Reflection.git
-    GIT_TAG main
+    GIT_REPOSITORY https://github.com/DivanadiumPentaoxide/JSONC-Reflection.git
+    GIT_TAG main # 为保证构建可复现，建议固定提交或发布版本。
 )
 FetchContent_MakeAvailable(reflection)
 
 add_executable(app main.cpp)
-target_link_libraries(app PRIVATE reflection::jsonc)
+target_link_libraries(app PRIVATE
+    reflection::json
+    reflection::jsonc
+    reflection::yaml
+)
 ```
 
-纯 JSON 使用 `REFLECTION_ENABLE_JSON` 和 `reflection::json`；两个后端可同时启用。
+不需要的格式选项和目标可以省略。仅使用纯头核心时链接 `reflection::reflection`。
+CMake 会拉取已启用的后端，并将需要编译的后端构建为静态库。
 
-### 纯 JSON
+配置构建后，可通过 `cmake --install build --prefix <prefix>` 安装。消费工程使用
+`find_package(reflection CONFIG REQUIRED)`，然后链接核心目标或安装时已启用的格式目标。
+安装始终包含共享核心头文件，仅包含配置时启用的格式适配层头文件。更改启用的格式后，
+请使用新的安装前缀：CMake 不会删除之前安装留下的文件。
+
+## JSON
+
+JSON 适合严格 JSON 数据和文件。适配层直接使用 simdjson，不经过 JSONC 文档模型。
 
 ```cpp
-#include "sculk/reflection/json/reflection.hpp"
+#include <sculk/reflection/json/reflection.hpp>
+#include <iostream>
+#include <string>
 
 struct Item {
     sculk::reflection::renamed<int, "item-id"> id{};
@@ -173,97 +79,174 @@ struct Item {
 };
 
 int main() {
-    auto item = sculk::reflection::json::parse<Item>(R"({"item-id":42,"name":"example"})");
-    if (!item) return 1;
-    auto json = sculk::reflection::json::serialize(*item);
-    if (!json) return 1;
+    auto item = sculk::reflection::json::parse<Item>(
+        R"({"item-id":42,"name":"example"})");
+    if (!item) {
+        std::cerr << item.error() << '\n';
+        return 1;
+    }
+
+    auto text = sculk::reflection::json::serialize(*item);
+    if (!text) {
+        std::cerr << text.error() << '\n';
+        return 1;
+    }
+    std::cout << *text << '\n';
 }
 ```
 
-`deserialize(value, text)` 读取到已有对象，`serialize(value, buffer)` 复用字符串缓冲区。
-`load_file` 和 `save_file` 使用公共文件工具，整个文件会读入内存。所有接口返回 `std::expected`；
-读取失败可能已部分修改对象，写入失败也可能已修改输出缓冲区。
-JSON 不接受注释、尾逗号、尾随内容、无效 UTF-8 或非有限浮点数。未知对象字段报错，缺失字段保持原值；
-映射中的重复键报错。
-读取到已有 vector 时会复用元素；元素中缺失的字段保留原值。
+`json::deserialize` 读取到已有对象；`json::load_file` 和 `json::save_file` 读写文件。
+`serialize<true>` 和 `save_file<true>` 可递归排序对象键。JSON 拒绝注释、尾逗号、尾随内容、
+无效 UTF-8 和非有限数。默认忽略未知字段，可通过
+`deserialization_options::check_unknown_fields` 开启严格检查。缺失或为 null 的 optional
+字段会重置，其他字段保留原值；默认省略值为 null 的对象键，可通过
+`serialization_options::keep_null` 保留。
 
-序列化默认按聚合字段声明顺序和映射容器迭代顺序输出。使用 `serialize<true>(value)`、
-`serialize<true>(value, buffer)` 或 `save_file<true>(value, path)` 可递归排序所有对象（包括映射）的键。
-键按转义前的 UTF-8 字节字典序排列，数组顺序不变。聚合字段顺序在编译期计算；映射排序需要临时存储，
-时间复杂度为 O(n log n)。这不是规范化 JSON 格式。
+各格式分别提供 `serialization_options` 和 `deserialization_options`。JSON 默认使用数字
+表示枚举并输出紧凑文本，可用 `enum_cast_prefer_string`、`indent` 和 `ensure_ascii`
+调整；JSONC 和 YAML 默认优先使用枚举名称。
+显式传入 `json::load_options` 或 `yaml::load_options` 可使用与 JSONC 类似的创建和回写
+策略；默认 `always_rewrite` 可能替换无效输入。不传该选项的简单加载接口只读文件。
 
-JSON 后端直接读写 JSON，不经过 JSONC DOM。支持基础类型、字符串、枚举、普通聚合、`renamed`、
-`std::vector`、`std::array`、`std::optional`、字符串键的 `std::map` 和 `std::unordered_map`、
-`std::tuple` 及 `std::pair`，支持嵌套组合。枚举遵循 `enum_traits`。
-不支持的类型（包括 `annotated`、`dispatcher`、`ranged`、`std::variant` 和作为字段保存的
-`std::string_view`）会在编译时报错。聚合类型须满足前述限制；容器元素与 `parse<T>` 结果须可默认构造。
+该适配层支持基础类型、字符串、枚举、聚合类型、`renamed`、`vector`、`array`、`optional`、
+字符串键映射、tuple 和 pair。目前不支持 `annotated`、`ranged`、`dispatcher` 或 `variant`。
 
-## ⚙️ 常用配置
+## JSON with Comments
 
-`sculk::reflection::jsonc::options` 的常用字段：
+JSONC 面向需要处理注释的配置文件，支持 `annotated` 注释、字段名格式化、
+自定义 `jsonc::serializer<T>` 以及可配置的解析与回写行为。
 
-- `indent`: 缩进宽度
-- `ignore_comments`: 解析/输出时忽略注释
-- `allow_trailing_comma`: 允许尾逗号
-- `keep_extra_comments`: 回写时尽量保留额外注释
-- `float_keep_precision`: 保留浮点精度
-- `rewrite_condition`: `always_rewrite` / `rewrite_on_format` / `rewrite_on_error` / `never_rewrite`
+```cpp
+#include <sculk/reflection/jsonc/reflection.hpp>
+#include <iostream>
+#include <string>
 
-## 错误与文件安全
+struct Config {
+    sculk::reflection::annotated<std::string, "Server host"> host{"localhost"};
+    sculk::reflection::ranged<int, 1, 65535> port{8080};
+};
 
-`serialize`、`deserialize`、`load_file` 和 `save_file` 返回 `std::expected`，使用前应检查结果。
-libjsonc 使用带详细错误信息的 `JSONC_USE_EXPECTED` 模式。交换 libjsonc 类型的所有翻译单元必须使用一致的
-libjsonc 配置（包括有序映射选项）。本库会在包含 libjsonc 前自动定义 `JSONC_USE_EXPECTED`；如果先包含
-libjsonc，则须提前定义该宏。CMake 目标会为所有使用者提供该定义。本库不捕获分配异常或用户回调异常；
-libjsonc 自身不保证 expected 模式下的分配失败可恢复。
+int main() {
+    Config config{};
+    sculk::reflection::jsonc::load_options options{};
+    options.rewrite_condition =
+        sculk::reflection::jsonc::load_options::policy::never_rewrite;
+    options.create_if_missing = false;
 
-文件解析要求消费完整输入，并区分文件不存在与 I/O 错误。保存时先在同目录写入临时文件，成功后再替换目标；
-替换行为取决于文件系统，不保证断电持久性或保留原文件元数据。替换符号链接时替换的是链接本身，而非目标。
-保留注释时，现有文件格式无效会导致保存失败，不会覆盖该文件。
-
-`serialize` 返回的值暴露了 libjsonc 接口。`merge_patch` 遵循 RFC 7396：对象中的 null 字段会删除对应键，
-数组会被整体替换。此前使用递归合并接口 `merge_patch(value, merge_list)` 的代码应改为
-`deep_merge(value, merge_list)`；后者将 null 保留为普通值。
-
-默认 `rewrite_condition` 为 `always_rewrite`：加载无效文件时可能用当前值重写该文件。
-设置为 `never_rewrite` 可以阻止重写。聚合类型反序列化可能在后续字段失败前修改前面的字段；
-序列和映射在整个转换成功后才提交。
-
-## 🧪 构建
-
-默认不构建测试；运行 JSONC 测试时还需启用 JSONC 后端：
-
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFLECTION_BUILD_TESTS=ON -DREFLECTION_ENABLE_JSONC=ON
-cmake --build build
-ctest --test-dir build --output-on-failure
+    auto result = sculk::reflection::jsonc::load_file(config, "config.jsonc", options);
+    if (!result) {
+        std::cerr << result.error() << '\n';
+        return 1;
+    }
+}
 ```
 
-已有构建目录会保留缓存选项；在其中设置 `REFLECTION_BUILD_TESTS=OFF` 可关闭测试。
-GitHub Actions 会在 Linux（GCC 和 Clang）、macOS（Apple Clang）和 Windows（MSVC）上运行测试。
+`jsonc::serialize` 返回 libjsonc 文档，`jsonc::deserialize` 从该文档读取；
+`load_file` 和 `save_file` 读写文件。启用注释处理时，保存可以合并已有文档的注释。
 
-`cmake --install build --prefix <prefix>` 会安装头文件、已启用后端的依赖及 CMake 包。
-消费工程可使用 `find_package(reflection CONFIG REQUIRED)`，核心链接 `reflection::reflection`，
-安装时启用了对应后端则可链接 `reflection::jsonc` 或 `reflection::json`。
+**注意：**`jsonc::load_options::rewrite_condition` 默认为 `always_rewrite`。加载失败时，
+无效文件可能被当前值重写。若加载时不能修改文件，请设置为 `never_rewrite`。
+`save_file` 是主动写入，不受此加载策略控制。
 
-## 📜 开源协议
+## YAML
 
-本项目采用 **MPL-2.0** 协议，详见 `LICENSE`。
+包含 `<sculk/reflection/yaml/reflection.hpp>`，使用 `yaml::parse<T>`、
+`yaml::deserialize`、`yaml::serialize`、`yaml::load_file` 或 `yaml::save_file`。
+适配层支持聚合类型、`renamed`、`annotated`、`ranged`、`dispatcher`、枚举、基础类型、
+字符串、optional、vector、array、tuple、pair 和字符串键映射。
 
-MPL-2.0 核心要求（高层说明）：
+```cpp
+#include <sculk/reflection/yaml/reflection.hpp>
+#include <iostream>
+#include <string>
 
-- 如果你修改了 MPL 覆盖的文件并进行分发（源码或二进制），必须以 MPL-2.0 公开这些被修改文件的源码。
-- 必须保留原有版权、许可和声明信息。
-- 再分发时应附带 MPL-2.0 协议文本。
-- MPL 属于文件级弱 copyleft：你的整体工程可以使用其他协议，但被修改的 MPL 文件仍需保持 MPL-2.0。
+struct Config {
+    std::string host{"localhost"};
+    int port{8080};
+};
 
-如需法律层面的准确解释，请以协议原文为准。
+int main() {
+    auto config = sculk::reflection::yaml::parse<Config>(
+        "host: localhost\nport: 8080\n");
+    if (!config) {
+        std::cerr << config.error() << '\n';
+        return 1;
+    }
 
-## 💬 反馈与贡献
+    auto text = sculk::reflection::yaml::serialize(*config);
+    if (!text) {
+        std::cerr << text.error() << '\n';
+        return 1;
+    }
+    std::cout << *text;
+}
+```
 
-- 问题反馈与功能建议（Issues）：https://github.com/SculkCatalystMC/Reflection/issues
-- 欢迎提交贡献（Pull Requests）：https://github.com/SculkCatalystMC/Reflection/pulls
+保存已有 YAML 时，简单修改保留原文；其他修改可能规范化格式并展开别名。注释按已有键和
+未改变的序列元素匹配；改变的标量元素不继承旧注释，对象元素按值或位置匹配以尽可能保留
+字段注释。无法验证结果时返回错误，不覆盖原文件。
 
-建议在反馈中附上复现步骤、环境信息与最小示例；提交 PR 时尽量附带测试。
+YAML 输入解析别名和合并键，支持与目标类型兼容的标准标量、序列和映射标签。
+使用 `yaml::tagged<T>` 可保留自定义标签及其类型化值；`tag` 使用 YAML 标签语法，
+例如 `!count` 或 `!<tag:example.org,2026:x>`。
+对于循环别名或任意 YAML 节点，可解析为 `yaml::document`：它持有 libfyaml 文档，
+通过借用的 `native_handle()` 编辑。加载和保存 `yaml::document` 使用文档自身的注释，
+不另外合并目标文件的注释。普通反射值类型无法表示循环别名，未知标签需要
+`tagged<T>` 或 `document`。单文档接口拒绝多文档，可使用 `yaml::parse_all<T>` 和
+`yaml::serialize_all` 处理文档流。支持十进制、十六进制、八进制和二进制整数、
+数字分隔符、带符号十进制浮点数以及 `.inf`、`.nan`。
 
-### 版权所有 © 2026 SculkCatalystMC。保留所有权利。
+## 反射与错误处理
+
+三种格式的转换与文件接口都允许传入自定义字段名格式化器：接收 `std::string_view`，
+返回字符串，递归作用于反射字段，但不改变映射键；`renamed` 使用显式指定的名称。
+JSON 和 YAML 会对格式化后的字段名冲突返回错误。例如：
+
+```cpp
+auto format = [](std::string_view key) { return "cfg_" + std::string(key); };
+auto text = sculk::reflection::json::serialize(config, format);
+auto result = sculk::reflection::json::load_file(config, "config.json", format,
+    sculk::reflection::json::deserialization_options{},
+    [](std::string_view invalid_input) { /* 保存或报告原始输入 */ });
+auto saved = sculk::reflection::json::save_file(config, "config.json", format,
+    sculk::reflection::json::serialization_options{},
+    [](std::string_view diagnostic) { /* 报告错误 */ });
+```
+
+加载回调在非空原文解析或转换失败时接收原文；无论是否回写（包括 `never_rewrite`），
+都在回写前调用。文件不存在、空输入、I/O 或回写失败时不调用加载回调，所有错误仍需
+检查返回的 `std::expected`。保存回调在序列化、合并或 I/O 失败时接收返回的错误诊断；
+也可以向任一文件操作传入接受 `(std::string_view diagnostic,
+std::optional<std::string_view> input)` 的回调，处理包括文件 I/O 和回写在内的所有错误。
+加载时只要成功读取文件就提供原文（即使为空）；保存错误或读取失败时原文为空。
+如果解析失败后回写也失败，回调会调用两次。视图仅在回调期间有效，需要时应复制；
+回调抛出的异常向上传播。
+
+普通聚合字段无需注册。简单聚合类型最多支持 100 个字段，不支持基类、C 数组、引用字段、
+位字段或联合体。可移植的字段名提取要求类型具有外部链接；局部类型或匿名命名空间中的类型
+不具备可移植性。
+
+枚举名称通过编译器签名提取，可使用 `sculk::reflection::enum_traits` 自定义。
+不同格式支持的包装类型和容器有所区别，详见各格式章节。
+
+公开转换和文件接口返回 `std::expected`，使用结果前应先检查。反序列化失败时目标对象可能
+已被部分修改。libjsonc 使用 `JSONC_USE_EXPECTED`；共享 libjsonc 类型的所有翻译单元必须
+使用一致配置。本库不依赖异常处理普通错误，也不捕获分配异常和用户回调异常。
+
+保存文件时先写入临时文件再替换目标；文件系统替换不保证断电持久性或保留文件元数据。
+
+## 构建测试
+
+测试默认关闭。以下示例启用当前全部格式：
+
+```sh
+cmake -S . -B build -DREFLECTION_BUILD_TESTS=ON \
+  -DREFLECTION_ENABLE_JSON=ON -DREFLECTION_ENABLE_JSONC=ON \
+  -DREFLECTION_ENABLE_YAML=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+## 开源协议
+
+[MPL-2.0](LICENSE)。

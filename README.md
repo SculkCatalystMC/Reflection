@@ -2,174 +2,89 @@
 
 [中文文档](README.zh.md)
 
-> 🧩 C++23 Header-only Reflection Library
+Reflection is a **header-only C++23 reflection library** for mapping between C++
+structures and structured data or files. Its reflection core and format adapters
+are header-only; individual formats may use external backends that must be
+compiled and linked.
 
-A C++23 header-only reflection library for strongly typed data mapping and metaprogramming-friendly workflows.
+Define ordinary C++ aggregate types and use the enabled format adapters to read
+or write data. Formats are independent and optional, so more adapters and
+backends can be added without making them dependencies of the core.
 
-The core has no format backend enabled by default. Optional JSONC and strict JSON backends can be enabled independently.
+## Supported formats
 
-It is designed for config-centric workflows where a C++ struct is the single source of truth:
+| Format                     | Backend                                                       | Backend type   | CMake option              | CMake target        |
+| -------------------------- | ------------------------------------------------------------- | -------------- | ------------------------- | ------------------- |
+| JSON                       | [simdjson](https://github.com/simdjson/simdjson) 5.4.1        | Static library | `REFLECTION_ENABLE_JSON`  | `reflection::json`  |
+| JSON with Comments (JSONC) | [libjsonc](https://github.com/SculkCatalystMC/libjsonc) 2.0.0 | Header-only    | `REFLECTION_ENABLE_JSONC` | `reflection::jsonc` |
+| YAML                       | [libfyaml](https://github.com/pantoniou/libfyaml) 1.0.0-rc2   | Static library | `REFLECTION_ENABLE_YAML`  | `reflection::yaml`  |
 
-- Define config with regular C++ types.
-- Deserialize from JSON/JSONC into typed objects.
-- Serialize typed objects back to JSON/JSONC.
-- Preserve comments and formatting behavior through configurable policies.
-- Integrate with CMake.
+**Backend types** describe how each format implementation is supplied:
 
-## ✨ Features
+- **Header-only:** the backend is included as headers; no backend library needs
+  to be compiled or linked.
+- **Static library:** the backend is compiled and linked statically. Enabling
+  JSON or YAML therefore requires building its backend, but does not require a
+  separate simdjson or libfyaml shared library at runtime.
+- **Built-in:** a backend implemented within this library, without an external
+  backend dependency. There are currently **no built-in format backends**.
 
-- Header-only library (no core binary target required).
-- C++23.
-- Built-in JSON and JSONC file loading/saving.
-- Strong typed mapping with support for aggregates.
-- Field comments via `annotated<T, ...>`.
-- Field renaming via `renamed<T, "alias">`.
-- Numeric clamping via `ranged<T, Min, Max>`.
-- Custom type support via `sculk::reflection::jsonc::serializer<T>` specialization.
-- Rewrite policies for format/recovery workflows.
+All format options default to `OFF`. The `reflection::reflection` core target
+does not depend on any format backend. Only formats listed above are currently
+implemented; future formats can be added to the table as they become available.
 
-## 📁 Project Layout
+## Requirements and integration
 
-- `include/`: public headers
-- `include/sculk/reflection/json/reflection.hpp`: JSON public API; `json/detail/` contains its implementation
-- `include/sculk/reflection/jsonc/reflection.hpp`: JSONC public API; `jsonc/detail/` contains its implementation
-- `test/`: examples and tests
-- `CMakeLists.txt`: CMake build entry
+- C++23 and a supported MSVC, Clang, or GCC compiler.
+- CMake 3.20 or newer for the project; enabled backends may have additional
+  build requirements.
+- A C compiler when YAML is enabled, for libfyaml.
 
-## 📦 Dependencies
-
-The repository currently uses:
-
-- `libjsonc` 2.0.0 development commit `4e11506ea6dabbeca8d83c8a61b57a381de28caf`
-- Glaze 9.1.0 commit `43b175e7446862b84ed07b2e5f5138433777680e` (JSON backend)
-
-`REFLECTION_ENABLE_JSONC=ON` fetches libjsonc; `REFLECTION_ENABLE_JSON=ON` fetches Glaze. Neither is needed by the core.
-The Glaze backend requires CMake 3.31+, GCC 13+, Clang 19+, MSVC 14.50+ (VS 2026), or a current Apple Clang.
-
-Aggregate field reflection requires MSVC, Clang, or GCC and supports up to 100 fields. It is intended for simple
-aggregates without base classes, C arrays, reference fields, bit-fields, or unions. Field name extraction requires a
-type with external linkage; local or anonymous-namespace types are not portable. Unsupported aggregates may fail to
-compile. Ordinary aggregate fields require no registration.
-
-## 🚀 Quick Start
-
-### Include
-
-```cpp
-#include "sculk/reflection/jsonc/reflection.hpp"
-```
-
-### Minimal Example
-
-```cpp
-#include "sculk/reflection/jsonc/reflection.hpp"
-
-struct AppConfig {
-    sculk::reflection::annotated<std::string, "host comment"> host{"127.0.0.1"};
-    sculk::reflection::ranged<int, 1, 65535>                   port{8080};
-    sculk::reflection::renamed<std::string, "log-level">      level{"Info"};
-    bool                                                        enable_metrics{true};
-};
-
-int main() {
-    AppConfig cfg{};
-
-    sculk::reflection::jsonc::options opts{};
-    opts.indent = 4;
-    opts.allow_trailing_comma = true;
-    opts.keep_extra_comments = true;
-
-    // Read if file exists; generate defaults if missing
-    auto loaded = sculk::reflection::jsonc::load_file(cfg, "./config.jsonc", opts);
-    if (!loaded) { return 1; }
-
-    // Explicit save
-    auto saved = sculk::reflection::jsonc::save_file(cfg, "./config.jsonc", opts);
-    if (!saved) { return 1; }
-}
-```
-
-For JSONC, `serialize<true>(value)` and `save_file<true>(value, path)` sort object keys.
-`load_file<true>(value, path)` uses sorted objects and writes sorted keys if its rewrite policy rewrites the file.
-The default `SortKeys = false` preserves insertion order. The second template argument, `AllowComments`,
-controls comment support.
-
-## 🛠️ Custom Serialization
-
-```cpp
-struct UserId {
-    int value{};
-};
-
-namespace sculk::reflection::jsonc {
-template <>
-struct serializer<UserId> {
-    static int to_signed(const UserId& v) { return v.value; }
-    static std::optional<UserId> from_signed(int v) { return UserId{v}; }
-};
-} // namespace sculk::reflection::jsonc
-```
-
-## Enum names
-
-Enum names are detected using compiler signatures on MSVC, Clang and GCC. Ordinary enums are scanned from -128 to
-127 by default. Values outside this range serialize as numbers unless explicitly registered; strings with unknown names fail deserialization.
-Automatic detection accepts ASCII identifiers; use explicit entries for other names or compiler limitations.
-Enum aliases with the same value cannot be distinguished automatically.
-
-Customize the range, register explicit names, or enable flags by specializing `enum_traits`:
-
-```cpp
-enum class Color { red = 1000, blue = 1001 };
-template <>
-struct sculk::reflection::enum_traits<Color> : sculk::reflection::enum_defaults {
-    static constexpr int min = 1000;
-    static constexpr int max = 1001;
-};
-
-enum class Permission : unsigned { read = 1, write = 2, both = 3 };
-template <>
-struct sculk::reflection::enum_traits<Permission> : sculk::reflection::enum_defaults {
-    static constexpr bool is_flags = true;
-    static constexpr auto entries = std::array{
-        std::pair{Permission::both, std::string_view{"both"}}
-    };
-};
-```
-
-Explicit entries take precedence; other values are still detected automatically within the scan range. An explicit
-entry replaces an automatically detected entry with the same value or the same name (ignoring ASCII case), so a
-shadowed name or value is not available automatically, even for case-sensitive parsing. Explicit entries must have
-unique values and nonempty, unique names. Flags names may not contain `|`; combined flags use that separator.
-Flags automatically scan individual bits (and zero), not composite values.
-Unrecognized flag bits cannot be represented as names. Case-insensitive matching folds ASCII letters only.
-Existing `magic_enum::customize::enum_range` specializations must be migrated to `enum_traits`.
-
-## 🔧 CMake Integration
-
-### FetchContent (Recommended)
+Enable the formats you need before adding the project:
 
 ```cmake
 include(FetchContent)
 
-set(REFLECTION_ENABLE_JSONC ON CACHE BOOL "Enable JSONC reflection")
+set(REFLECTION_ENABLE_JSON ON CACHE BOOL "")
+set(REFLECTION_ENABLE_JSONC ON CACHE BOOL "")
+set(REFLECTION_ENABLE_YAML ON CACHE BOOL "")
+
 FetchContent_Declare(
     reflection
-    GIT_REPOSITORY https://github.com/SculkCatalystMC/Reflection.git
-    GIT_TAG main
+    GIT_REPOSITORY https://github.com/DivanadiumPentaoxide/JSONC-Reflection.git
+    GIT_TAG main # Pin a commit or release for reproducible builds.
 )
 FetchContent_MakeAvailable(reflection)
 
 add_executable(app main.cpp)
-target_link_libraries(app PRIVATE reflection::jsonc)
+target_link_libraries(app PRIVATE
+    reflection::json
+    reflection::jsonc
+    reflection::yaml
+)
 ```
 
-For pure JSON, set `REFLECTION_ENABLE_JSON` instead and link `reflection::json`. Both options can be enabled together.
+Omit unused options and targets. Use `reflection::reflection` alone for the
+header-only core. CMake fetches the enabled backends and builds the compiled
+ones as static libraries.
 
-### Pure JSON
+To install a configured build, run `cmake --install build --prefix <prefix>`.
+Consumers can use `find_package(reflection CONFIG REQUIRED)` and link the core
+or any format target enabled when the package was built.
+The installation always includes the shared core headers and includes format
+adapter headers only for formats enabled during configuration. Install to a
+fresh prefix when changing enabled formats: CMake does not remove files from
+earlier installations.
+
+## JSON
+
+Use JSON for strict JSON data and files. Its adapter uses simdjson directly and
+does not go through the JSONC document model.
 
 ```cpp
-#include "sculk/reflection/json/reflection.hpp"
+#include <sculk/reflection/json/reflection.hpp>
+#include <iostream>
+#include <string>
 
 struct Item {
     sculk::reflection::renamed<int, "item-id"> id{};
@@ -177,101 +92,204 @@ struct Item {
 };
 
 int main() {
-    auto item = sculk::reflection::json::parse<Item>(R"({"item-id":42,"name":"example"})");
-    if (!item) return 1;
-    auto json = sculk::reflection::json::serialize(*item);
-    if (!json) return 1;
+    auto item = sculk::reflection::json::parse<Item>(
+        R"({"item-id":42,"name":"example"})");
+    if (!item) {
+        std::cerr << item.error() << '\n';
+        return 1;
+    }
+
+    auto text = sculk::reflection::json::serialize(*item);
+    if (!text) {
+        std::cerr << text.error() << '\n';
+        return 1;
+    }
+    std::cout << *text << '\n';
 }
 ```
 
-`deserialize(value, text)` reads into an existing object; `serialize(value, buffer)` reuses a string buffer.
-`load_file` and `save_file` use the common file utilities and process the complete file in memory. All return
-`std::expected`. Failed reads can partially modify an object; failed writes can modify the output buffer.
-JSON rejects comments, trailing commas, trailing content, invalid UTF-8 and non-finite floating-point values.
-Unknown object fields are errors; absent fields retain their existing values. Duplicate keys in maps are errors.
-When reading into an existing vector, elements are reused; omitted fields in those elements retain their previous values.
+`json::deserialize` reads into an existing value; `json::load_file` and
+`json::save_file` operate on files. `serialize<true>` and `save_file<true>`
+sort object keys recursively. JSON rejects comments, trailing commas, trailing
+content, invalid UTF-8 and non-finite numbers. Unknown fields are ignored by
+default; `deserialization_options::check_unknown_fields` rejects them. Missing
+or null optional fields are reset; other missing or null fields retain their
+current values. Null object keys are omitted by default; set
+`serialization_options::keep_null` to include them.
 
-By default, serialization writes aggregate fields in declaration order and maps in container iteration order.
-Use `serialize<true>(value)`, `serialize<true>(value, buffer)`, or `save_file<true>(value, path)` to sort keys
-recursively in every object, including maps. Keys are sorted lexicographically by their unescaped UTF-8 bytes;
-array order is unchanged. Aggregate field order is computed at compile time, while map sorting allocates temporary
-storage and takes O(n log n) time. This is not a canonical JSON format.
+Each format has separate `serialization_options` and `deserialization_options`.
+JSON serialization defaults to numeric enum values and compact output; use
+`enum_cast_prefer_string`, `indent` and `ensure_ascii` to change those choices.
+JSONC and YAML prefer enum names by default.
+Passing `json::load_options` or `yaml::load_options` explicitly enables the
+same creation and rewrite policies as JSONC; their `always_rewrite` default can
+replace invalid input. The simpler load overload only reads the file.
 
-The JSON backend directly reads and writes JSON without a JSONC DOM. It supports primitives, strings, enums,
-ordinary aggregates, `renamed`, `std::vector`, `std::array`, `std::optional`, string-keyed `std::map` and
-`std::unordered_map`, `std::tuple`, and `std::pair`, including nested combinations. Enums use `enum_traits`.
-Unsupported types (including `annotated`, `dispatcher`, `ranged`, `std::variant`, and stored `std::string_view`)
-fail at compile time. Reflected types must meet the aggregate restrictions above; container elements and
-`parse<T>` results must be default constructible.
+The adapter supports primitives, strings, enums, aggregates, `renamed`,
+`vector`, `array`, `optional`, string-keyed maps, tuples and pairs. It does not
+currently support `annotated`, `ranged`, `dispatcher` or `variant`.
 
-## ⚙️ Common Options
+## JSON with Comments
 
-Useful fields in `sculk::reflection::jsonc::options`:
+JSONC is intended for comment-aware configuration files. It supports
+`annotated` comments, field name formatting, custom `jsonc::serializer<T>`
+specializations, and configurable parsing and rewrite behavior.
 
-- `indent`: indentation width
-- `ignore_comments`: ignore comments during parse/dump
-- `allow_trailing_comma`: allow trailing commas
-- `keep_extra_comments`: keep non-schema comments while rewriting
-- `float_keep_precision`: preserve floating-point precision
-- `rewrite_condition`: `always_rewrite` / `rewrite_on_format` / `rewrite_on_error` / `never_rewrite`
+```cpp
+#include <sculk/reflection/jsonc/reflection.hpp>
+#include <iostream>
+#include <string>
 
-## Errors and file safety
+struct Config {
+    sculk::reflection::annotated<std::string, "Server host"> host{"localhost"};
+    sculk::reflection::ranged<int, 1, 65535> port{8080};
+};
 
-`serialize`, `deserialize`, `load_file`, and `save_file` return `std::expected`; check the result before using it.
-libjsonc is configured with `JSONC_USE_EXPECTED` and detailed errors. Every translation unit exchanging libjsonc
-types must use the same libjsonc configuration, including ordered-map settings. Reflection defines `JSONC_USE_EXPECTED`
-before including libjsonc; if libjsonc is included first, define it beforehand instead. The CMake target provides it
-for all consumers. Allocation and user callback exceptions
-are not caught by this library. libjsonc itself does not guarantee recovery from allocation failure in expected mode.
+int main() {
+    Config config{};
+    sculk::reflection::jsonc::load_options options{};
+    options.rewrite_condition =
+        sculk::reflection::jsonc::load_options::policy::never_rewrite;
+    options.create_if_missing = false;
 
-File parsing requires the entire input. Missing files and I/O errors are distinct. Saves write a temporary file in
-the same directory and replace the destination only after a successful write; replacement semantics depend on the
-filesystem and do not guarantee crash durability or preservation of file metadata. Replacing a symlink replaces the
-link, not its target. When preserving comments, saving an existing invalid file fails rather than overwriting it.
-
-`serialize` exposes a libjsonc value. Its `merge_patch` applies RFC 7396: null object members delete keys and arrays
-are replaced. Code using the former recursive `merge_patch(value, merge_list)` API should use
-`deep_merge(value, merge_list)` instead; `deep_merge` retains null values.
-
-The default `rewrite_condition` is `always_rewrite`: loading an invalid file can overwrite it with serialized current
-values. Set it to `never_rewrite` to prevent this. Deserializing an aggregate can modify earlier fields before a later
-field fails; sequence and map values are committed only after successful conversion.
-
-## 🧪 Build
-
-Tests are disabled by default; enable JSONC as well to run its test suite:
-
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DREFLECTION_BUILD_TESTS=ON -DREFLECTION_ENABLE_JSONC=ON
-cmake --build build
-ctest --test-dir build --output-on-failure
+    auto result = sculk::reflection::jsonc::load_file(config, "config.jsonc", options);
+    if (!result) {
+        std::cerr << result.error() << '\n';
+        return 1;
+    }
+}
 ```
 
-Existing build directories retain cached options; set `REFLECTION_BUILD_TESTS=OFF` to disable tests there.
-GitHub Actions runs the tests on Linux (GCC and Clang), macOS (Apple Clang), and Windows (MSVC).
+`jsonc::serialize` returns a libjsonc document; `jsonc::deserialize` reads such
+a document. `load_file` and `save_file` handle files. With comment handling
+enabled, saving can merge comments from an existing document.
 
-`cmake --install build --prefix <prefix>` installs the headers, enabled backend dependencies and CMake package. Use
-`find_package(reflection CONFIG REQUIRED)` and link `reflection::reflection` for the core, `reflection::jsonc` for
-JSONC, or `reflection::json` for JSON, if the corresponding backend was enabled during installation.
+**Important:** `jsonc::load_options::rewrite_condition` defaults to
+`always_rewrite`. A failed load can therefore rewrite an invalid file with the
+current values. Set it to `never_rewrite` when loading must not modify the file.
+`save_file` is an explicit write and is not controlled by this load policy.
 
-## 📜 License
+## YAML
 
-This project is licensed under **MPL-2.0**. See `LICENSE`.
+Include `<sculk/reflection/yaml/reflection.hpp>` and use `yaml::parse<T>`,
+`yaml::deserialize`, `yaml::serialize`, `yaml::load_file`, or `yaml::save_file`.
+The adapter supports aggregates, `renamed`, `annotated`, `ranged`, `dispatcher`,
+enums, primitives, strings, optional values, vectors, arrays, tuples, pairs,
+and string-keyed maps.
 
-Key MPL-2.0 obligations (high level):
+```cpp
+#include <sculk/reflection/yaml/reflection.hpp>
+#include <iostream>
+#include <string>
 
-- If you modify MPL-covered files and distribute binaries or source, you must make the modified source of those files available under MPL-2.0.
-- Keep existing copyright, license, and notice headers.
-- Include a copy of the MPL-2.0 license text when redistributing.
-- MPL is file-level copyleft: your larger project can use a different license, but modified MPL files remain under MPL-2.0.
+struct Config {
+    std::string host{"localhost"};
+    int port{8080};
+};
 
-For legal certainty, review the full license text.
+int main() {
+    auto config = sculk::reflection::yaml::parse<Config>(
+        "host: localhost\nport: 8080\n");
+    if (!config) {
+        std::cerr << config.error() << '\n';
+        return 1;
+    }
 
-## 💬 Feedback and Contributing
+    auto text = sculk::reflection::yaml::serialize(*config);
+    if (!text) {
+        std::cerr << text.error() << '\n';
+        return 1;
+    }
+    std::cout << *text;
+}
+```
 
-- Report bugs or request features via Issues: https://github.com/SculkCatalystMC/Reflection/issues
-- Contributions are welcome via Pull Requests: https://github.com/SculkCatalystMC/Reflection/pulls
+When saving an existing YAML file, simple changes retain its original text.
+Other changes may normalize formatting and resolve aliases. Comments are
+matched to existing keys and unchanged sequence elements; changed scalar
+elements do not inherit their old comments. Object elements are matched by
+value or position to retain field comments where possible. If the result
+cannot be verified, saving returns an error without replacing the file.
 
-Please include reproducible steps, environment details, and tests when possible.
+YAML input resolves aliases and merge keys and supports the standard scalar,
+sequence and mapping tags when compatible with the target type. Use
+`yaml::tagged<T>` to retain an explicit custom tag together with a typed value;
+its `tag` is YAML tag syntax such as `!count` or `!<tag:example.org,2026:x>`.
+For graphs with cyclic aliases or arbitrary YAML nodes, parse a
+`yaml::document` instead. It owns the libfyaml document and exposes a borrowed
+`native_handle()` for editing. Loading and saving a `yaml::document` uses its
+own comments rather than merging comments from a separate existing file.
+Ordinary reflected value types cannot represent cyclic aliases, and unknown
+tags require `tagged<T>` or `document`. Single-document APIs reject multiple
+documents; use `yaml::parse_all<T>` and `yaml::serialize_all` for streams.
+Numeric input supports decimal, hexadecimal, octal and binary integers, digit
+separators, signed decimal floating-point values, and `.inf` and `.nan`.
 
-### Copyright © 2026 SculkCatalystMC. All rights reserved.
+## Reflection and errors
+
+All three formats accept a custom field-name formatter in their conversion and
+file APIs. It receives a `std::string_view` and returns a string; it is applied
+recursively to reflected fields, not map keys. A `renamed` field uses its
+explicit name. JSON and YAML report an error if formatted field names collide.
+For example:
+
+```cpp
+auto format = [](std::string_view key) { return "cfg_" + std::string(key); };
+auto text = sculk::reflection::json::serialize(config, format);
+auto result = sculk::reflection::json::load_file(config, "config.json", format,
+    sculk::reflection::json::deserialization_options{},
+    [](std::string_view invalid_input) { /* preserve or report the input */ });
+auto saved = sculk::reflection::json::save_file(config, "config.json", format,
+    sculk::reflection::json::serialization_options{},
+    [](std::string_view diagnostic) { /* report the error */ });
+```
+
+The load callback receives the original nonempty input when parsing or
+conversion fails, before any configured rewrite, including with
+`never_rewrite`. It is not called for missing files, empty input, I/O errors or
+rewrite failures; inspect the returned `std::expected` for all errors. The save
+callback receives the returned diagnostic on serialization, merge or I/O
+failure.
+
+Alternatively, pass a callback taking `(std::string_view diagnostic,
+std::optional<std::string_view> input)` to either file operation. It is called
+for all failures, including file I/O and rewrite failures. The input is present
+when loading has read a file, even if it is empty; it is absent for save
+errors or when reading failed. A parse failure followed by a rewrite failure
+produces two calls. The views are valid only during the callback; copy them if
+needed. Callback exceptions propagate.
+
+Ordinary aggregate fields require no registration. Reflection supports up to
+100 fields on simple aggregates without base classes, C arrays, reference
+fields, bit-fields or unions. Portable field-name extraction requires types
+with external linkage; local and anonymous-namespace types are not portable.
+
+Enum names are detected using compiler signatures and can be customized with
+`sculk::reflection::enum_traits`. Wrapper and container support differs by
+format; see the sections above.
+
+The public conversion and file operations return `std::expected`; check the
+result before using it. A failed deserialization can partially modify the
+destination. libjsonc uses `JSONC_USE_EXPECTED`; all translation units sharing
+libjsonc types must use consistent configuration. The library does not use
+exceptions for ordinary error handling; allocation and user callback
+exceptions are not caught.
+
+File saves use a temporary file before replacing the destination. Filesystem
+replacement does not guarantee crash durability or preservation of metadata.
+
+## Building tests
+
+Tests are optional. For example, enable all current formats:
+
+```sh
+cmake -S . -B build -DREFLECTION_BUILD_TESTS=ON \
+  -DREFLECTION_ENABLE_JSON=ON -DREFLECTION_ENABLE_JSONC=ON \
+  -DREFLECTION_ENABLE_YAML=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+## License
+
+[MPL-2.0](LICENSE).
