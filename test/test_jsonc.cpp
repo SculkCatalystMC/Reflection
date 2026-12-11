@@ -5,6 +5,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+#include "sculk/reflection/jsonc/options.hpp"
 #include "sculk/reflection/jsonc/reflection.hpp"
 #include "tests.hpp"
 #include <array>
@@ -139,6 +140,23 @@ struct PatchSettings {
     std::vector<int>   values{1, 2};
     std::optional<int> optional{7};
 };
+struct NestedService {
+    r::renamed<std::string, "host-name">       host{"localhost"};
+    r::annotated<int, "service priority">      priority{3};
+    r::ranged<int, 1, 100>                     limit{12};
+    r::dispatcher<int, Listener>               trigger{5};
+    std::vector<std::map<std::string, double>> weights;
+};
+struct NestedConfig {
+    NestedService                        primary;
+    std::vector<NestedService>           replicas;
+    std::map<std::string, NestedService> by_name;
+    std::optional<NestedService>         optional;
+    std::variant<int, std::string>       mode{std::string{"safe"}};
+    std::array<std::optional<int>, 3>    thresholds{1, std::nullopt, 5};
+    Choice                               choice{Choice::second};
+    NumberText                           number{"123456789012345678901234567890"};
+};
 struct EmptyAggregate {};
 struct NonDefaultField {
     explicit NonDefaultField(int value) : value(value) {}
@@ -173,6 +191,8 @@ static_assert(std::is_convertible_v<int, r::annotated<int>>);
 static_assert(std::is_convertible_v<int, r::ranged<int>>);
 static_assert(std::is_convertible_v<r::annotated<int>, int>);
 static_assert(r::string_utils::str_to_enum<Choice>("SECOND") == Choice::second);
+static_assert(std::same_as<j::detail::basic_jsonc<true, true>, sculk::jsonc::ordered_hash_jsonc>);
+static_assert(std::same_as<j::detail::basic_jsonc<false, false>, sculk::jsonc::sorted_flat_json>);
 
 namespace {
 int failures = 0;
@@ -230,6 +250,108 @@ void round_trip() {
         }
     }
     if constexpr (A) { CHECK(result.count.has_comments()); }
+}
+
+template <bool O, bool A>
+void nested_round_trip() {
+    using J = j::detail::basic_jsonc<O, A>;
+    NestedConfig input;
+    *input.primary.host     = "primary";
+    *input.primary.priority = 7;
+    *input.primary.limit    = 42;
+    input.primary.weights   = {
+        {{"blue", 1.5}, {"green", 2.25}},
+        {{"red", 0.5}}
+    };
+    input.replicas.push_back(input.primary);
+    *input.replicas.front().host = "replica";
+    input.by_name.emplace("main", input.primary);
+    input.optional = input.primary;
+    j::options opts;
+    opts.keep_null = true;
+    auto encoded   = j::serialize<O, A>(input, opts);
+    CHECK(encoded);
+    if (!encoded) { return; }
+    auto text = encoded->dump();
+    CHECK(text);
+    if (!text) { return; }
+    auto parsed = J::parse_full(*text);
+    CHECK(parsed);
+    if (!parsed) { return; }
+
+    auto expected = J::parse_full(R"({
+        "primary":{"host-name":"primary","priority":7,"limit":42,"trigger":5,"weights":[{"blue":1.5,"green":2.25},{"red":0.5}]},
+        "replicas":[{"host-name":"replica","priority":7,"limit":42,"trigger":5,"weights":[{"blue":1.5,"green":2.25},{"red":0.5}]}],
+        "by_name":{"main":{"host-name":"primary","priority":7,"limit":42,"trigger":5,"weights":[{"blue":1.5,"green":2.25},{"red":0.5}]}},
+        "optional":{"host-name":"primary","priority":7,"limit":42,"trigger":5,"weights":[{"blue":1.5,"green":2.25},{"red":0.5}]},
+        "mode":"safe","thresholds":[1,null,5],"choice":"second","number":123456789012345678901234567890
+    })");
+    CHECK(expected && *parsed == *expected);
+
+    NestedConfig result;
+    auto         decoded = j::deserialize<O, A>(result, *parsed, opts);
+    CHECK(decoded);
+    if (!decoded) {
+        std::cerr << decoded.error() << '\n';
+        return;
+    }
+    CHECK(*result.primary.host == "primary");
+    CHECK(*result.primary.priority == 7);
+    CHECK(*result.primary.limit == 42);
+    CHECK(*result.primary.trigger == 5 && result.primary.trigger.listener().calls == 1);
+    CHECK(result.primary.weights == input.primary.weights);
+    CHECK(result.replicas.size() == 1 && *result.replicas.front().host == "replica");
+    auto main_service = result.by_name.find("main");
+    CHECK(result.by_name.size() == 1 && main_service != result.by_name.end() && main_service->second.weights == input.primary.weights);
+    CHECK(result.optional && *result.optional->host == "primary");
+    CHECK(result.mode == input.mode);
+    CHECK(result.thresholds == input.thresholds);
+    CHECK(result.choice == input.choice);
+    CHECK(result.number.value == input.number.value);
+    if constexpr (A) {
+        CHECK(result.primary.priority.get_comments() == input.primary.priority.get_comments());
+        CHECK(result.replicas.size() == 1 && result.replicas.front().priority.get_comments() == input.primary.priority.get_comments());
+    }
+
+    auto invalid = J::parse_full(R"({"replicas":[{"host-name":"ok","priority":1,"limit":2,"weights":[]},{"host-name":"bad","priority":"oops"}]})");
+    CHECK(invalid);
+    if (invalid) {
+        NestedConfig target;
+        target.replicas.push_back(input.primary);
+        auto failure = j::deserialize<O, A>(target, *invalid);
+        CHECK(!failure);
+        if (!failure) {
+            CHECK(failure.error().find("replicas") != std::string::npos);
+            CHECK(failure.error().find("index 1") != std::string::npos);
+            CHECK(failure.error().find("priority") != std::string::npos);
+        }
+        CHECK(target.replicas.size() == 1 && *target.replicas.front().host == "primary");
+    }
+}
+
+void nested_options() {
+    using J = sculk::jsonc::ordered_jsonc;
+    NestedConfig input;
+    auto         defaults = j::serialize(input);
+    CHECK(defaults);
+    if (defaults) {
+        auto present = defaults->contains("optional");
+        CHECK(present && !*present);
+    }
+
+    auto document = J::parse_full(R"({"primary":{"host-name":"site","priority":8,"limit":1000,"trigger":12,"weights":[]}})");
+    CHECK(document);
+    if (document) {
+        NestedConfig result;
+        auto         decoded = j::deserialize(result, *document);
+        CHECK(decoded);
+        CHECK(*result.primary.limit == 100);
+        CHECK(*result.primary.trigger == 12 && result.primary.trigger.listener().calls == 1);
+
+        j::options strict;
+        strict.check_missing_fields = true;
+        CHECK(!j::deserialize(result, *document, strict));
+    }
 }
 
 template <bool O, bool A>
@@ -551,6 +673,33 @@ void files() {
     std::filesystem::remove(directory, ec);
     CHECK(!ec);
 }
+void nested_files() {
+    const std::filesystem::path directory = "reflection-test-nested-dir";
+    std::error_code             ec;
+    bool                        created = std::filesystem::create_directory(directory, ec);
+    CHECK(created && !ec);
+    if (!created || ec) { return; }
+    const auto   path = directory / "config.jsonc";
+    NestedConfig input;
+    *input.primary.host = "file-host";
+    input.replicas.push_back(input.primary);
+    CHECK(j::save_file(input, path));
+
+    NestedConfig result;
+    j::options   opts;
+    opts.rewrite_condition = j::options::policy::never_rewrite;
+    auto loaded            = j::load_file(result, path, opts);
+    CHECK(loaded);
+    if (loaded) {
+        CHECK(*result.primary.host == "file-host");
+        CHECK(result.replicas.size() == 1 && *result.replicas.front().host == "file-host");
+        CHECK(result.primary.priority.get_comments() == input.primary.priority.get_comments());
+    }
+    std::filesystem::remove(path, ec);
+    CHECK(!ec);
+    std::filesystem::remove(directory, ec);
+    CHECK(!ec);
+}
 } // namespace
 
 int test_jsonc() {
@@ -558,6 +707,11 @@ int test_jsonc() {
     round_trip<true, false>();
     round_trip<false, true>();
     round_trip<false, false>();
+    nested_round_trip<true, true>();
+    nested_round_trip<true, false>();
+    nested_round_trip<false, true>();
+    nested_round_trip<false, false>();
+    nested_options();
     merge_integration<true, true>();
     merge_integration<true, false>();
     merge_integration<false, true>();
@@ -567,5 +721,6 @@ int test_jsonc() {
     aggregate_tests();
     enum_tests();
     files();
+    nested_files();
     return failures ? 1 : 0;
 }

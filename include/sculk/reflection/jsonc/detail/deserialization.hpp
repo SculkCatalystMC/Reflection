@@ -8,7 +8,7 @@
 #pragma once
 #include "sculk/reflection/detail/pfr.hpp"
 #include "sculk/reflection/jsonc/detail/concepts.hpp"
-#include "sculk/reflection/jsonc/detail/options.hpp"
+#include "sculk/reflection/jsonc/options.hpp"
 #include <expected>
 #include <functional>
 #include <unordered_set>

@@ -12,6 +12,7 @@
 #include "sculk/reflection/fixed_string.hpp"
 #include "sculk/reflection/jsonc/detail/deserialization.hpp"
 #include "sculk/reflection/jsonc/detail/serialization.hpp"
+#include "sculk/reflection/jsonc/options.hpp"
 #include "sculk/reflection/renamed.hpp"
 #include "sculk/reflection/utils/file_utils.hpp"
 

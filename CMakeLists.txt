@@ -58,7 +58,7 @@ set(JSONC_USE_EXPECTED ON CACHE BOOL "Use explicit JSONC errors")
 FetchContent_Declare(
     libjsonc
     GIT_REPOSITORY https://github.com/SculkCatalystMC/libjsonc.git
-    GIT_TAG 3b6553f433b0bde414bf77d156fd59be8d9cf5b0
+    GIT_TAG 4e11506ea6dabbeca8d83c8a61b57a381de28caf
 )
 FetchContent_MakeAvailable(libjsonc)
 

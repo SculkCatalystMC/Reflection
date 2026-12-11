@@ -5,6 +5,11 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+#undef JSONC_USE_EXPECTED
+#include "sculk/reflection/jsonc/detail/jsonc_header.hpp"
+#ifndef JSONC_USE_EXPECTED
+#error "Reflection must enable JSONC_USE_EXPECTED before including libjsonc"
+#endif
 #include "tests.hpp"
 
 int main() { return test_jsonc(); }

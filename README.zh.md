@@ -38,7 +38,7 @@
 
 当前仓库使用：
 
-- `libjsonc` 2.0.0 开发版提交 `3b6553f433b0bde414bf77d156fd59be8d9cf5b0`
+- `libjsonc` 2.0.0 开发版提交 `4e11506ea6dabbeca8d83c8a61b57a381de28caf`
 
 在 CMake 集成场景下，依赖通过 `FetchContent` 自动拉取。
 
@@ -165,8 +165,9 @@ target_link_libraries(app PRIVATE reflection::reflection)
 
 `serialize`、`deserialize`、`load_file` 和 `save_file` 返回 `std::expected`，使用前应检查结果。
 libjsonc 使用带详细错误信息的 `JSONC_USE_EXPECTED` 模式。交换 libjsonc 类型的所有翻译单元必须使用一致的
-libjsonc 配置（包括有序映射选项）。直接包含头文件时须在包含 libjsonc 前定义 `JSONC_USE_EXPECTED`；
-CMake 目标会提供该定义。本库不捕获分配异常或用户回调异常；libjsonc 自身不保证 expected 模式下的分配失败可恢复。
+libjsonc 配置（包括有序映射选项）。本库会在包含 libjsonc 前自动定义 `JSONC_USE_EXPECTED`；如果先包含
+libjsonc，则须提前定义该宏。CMake 目标会为所有使用者提供该定义。本库不捕获分配异常或用户回调异常；
+libjsonc 自身不保证 expected 模式下的分配失败可恢复。
 
 文件解析要求消费完整输入，并区分文件不存在与 I/O 错误。保存时先在同目录写入临时文件，成功后再替换目标；
 替换行为取决于文件系统，不保证断电持久性或保留原文件元数据。替换符号链接时替换的是链接本身，而非目标。
@@ -191,6 +192,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 已有构建目录会保留缓存选项；在其中设置 `REFLECTION_BUILD_TESTS=OFF` 可关闭测试。
+GitHub Actions 会在 Linux（GCC 和 Clang）、macOS（Apple Clang）和 Windows（MSVC）上运行测试。
 
 `cmake --install build --prefix <prefix>` 会安装头文件、固定版本的依赖及 CMake 包。
 消费工程可使用 `find_package(reflection CONFIG REQUIRED)` 并链接 `reflection::reflection`。

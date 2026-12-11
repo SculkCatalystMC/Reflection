@@ -38,7 +38,7 @@ It is designed for config-centric workflows where a C++ struct is the single sou
 
 The repository currently uses:
 
-- `libjsonc` 2.0.0 development commit `3b6553f433b0bde414bf77d156fd59be8d9cf5b0`
+- `libjsonc` 2.0.0 development commit `4e11506ea6dabbeca8d83c8a61b57a381de28caf`
 
 In CMake integration, dependencies are pulled with `FetchContent`.
 
@@ -169,8 +169,9 @@ Useful fields in `sculk::reflection::jsonc::options`:
 
 `serialize`, `deserialize`, `load_file`, and `save_file` return `std::expected`; check the result before using it.
 libjsonc is configured with `JSONC_USE_EXPECTED` and detailed errors. Every translation unit exchanging libjsonc
-types must use the same libjsonc configuration, including ordered-map settings. Direct header consumers must define
-`JSONC_USE_EXPECTED` before including libjsonc; the CMake target provides it. Allocation and user callback exceptions
+types must use the same libjsonc configuration, including ordered-map settings. Reflection defines `JSONC_USE_EXPECTED`
+before including libjsonc; if libjsonc is included first, define it beforehand instead. The CMake target provides it
+for all consumers. Allocation and user callback exceptions
 are not caught by this library. libjsonc itself does not guarantee recovery from allocation failure in expected mode.
 
 File parsing requires the entire input. Missing files and I/O errors are distinct. Saves write a temporary file in
@@ -197,6 +198,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 Existing build directories retain cached options; set `REFLECTION_BUILD_TESTS=OFF` to disable tests there.
+GitHub Actions runs the tests on Linux (GCC and Clang), macOS (Apple Clang), and Windows (MSVC).
 
 `cmake --install build --prefix <prefix>` installs the headers, their pinned dependencies and CMake package. Use
 `find_package(reflection CONFIG REQUIRED)` and link `reflection::reflection`.
