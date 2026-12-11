@@ -30,7 +30,7 @@ jobs:
             cxx: ""
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install Linux compilers
         if: runner.os == 'Linux'
         run: |

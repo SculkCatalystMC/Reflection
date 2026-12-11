@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #pragma once
-#include "sculk/reflection/detail/pfr.hpp"
+#include "sculk/reflection/detail/aggregate.hpp"
 #include "sculk/reflection/jsonc/detail/concepts.hpp"
 #include "sculk/reflection/jsonc/options.hpp"
 #include <cmath>
@@ -133,7 +133,7 @@ std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const 
     } else if constexpr (concepts::is_aggregate<V>) {
         J                                result = J::object();
         std::expected<void, std::string> status;
-        pfr::for_each_field_with_name(t, [&](std::string_view key, const auto& field) {
+        ::sculk::reflection::detail::aggregate::for_each_field_with_name(t, [&](std::string_view key, const auto& field) {
             if (!status) { return; }
             std::string name(std::invoke(formatter, key));
             if constexpr (traits::is_renamed_v<std::remove_cvref_t<decltype(field)>>) { name = field.view(); }

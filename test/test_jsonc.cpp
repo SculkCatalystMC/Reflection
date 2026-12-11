@@ -46,6 +46,9 @@ struct serializer<ThrowingNumber> {
 
 enum class Choice { first, second };
 enum Unscoped { unscoped_zero, unscoped_one };
+enum UnscopedNegative { negative_low = -4, negative_high = 3 };
+enum UnscopedZero { zero_only = 0 };
+enum UnscopedFlags { unscoped_read = 1, unscoped_write = 2 };
 enum class Bounds { below = -129, low = -128, high = 127, above = 128 };
 enum class CharEnum : char { letter = 65 };
 enum class BoolEnum : bool { no = false, yes = true };
@@ -58,6 +61,10 @@ enum class Named { large = 5000, other = -9000 };
 enum class Overlay { first = 0, second = 1, third = 2, outside = 1000 };
 enum class PartialFlags : unsigned { read = 1, write = 2, execute = 4, both = 3 };
 
+template <>
+struct sculk::reflection::enum_traits<UnscopedFlags> : sculk::reflection::enum_defaults {
+    static constexpr bool is_flags = true;
+};
 template <>
 struct sculk::reflection::enum_traits<Extended> : sculk::reflection::enum_defaults {
     static constexpr int  min     = 1000;
@@ -479,7 +486,7 @@ void utility_tests() {
 void aggregate_tests() {
     EmptyAggregate empty;
     std::size_t    count = 0;
-    r::pfr::for_each_field_with_name(empty, [&](auto, auto&) { ++count; });
+    r::detail::aggregate::for_each_field_with_name(empty, [&](auto, auto&) { ++count; });
     CHECK(count == 0);
     auto encoded_empty = j::serialize(empty);
     CHECK(encoded_empty && encoded_empty->is_object());
@@ -487,17 +494,17 @@ void aggregate_tests() {
 
     RequiredFields required{NonDefaultField{4}, 5};
     std::string    names;
-    r::pfr::for_each_field_with_name(required, [&](std::string_view name, auto&, auto) { names += name; });
+    r::detail::aggregate::for_each_field_with_name(required, [&](std::string_view name, auto&, auto) { names += name; });
     CHECK(names == "firstsecond");
 
     const Two constant{3, 4};
     int       sum = 0;
-    r::pfr::for_each_field_with_name(constant, [&](std::string_view, const auto& field) { sum += field; });
+    r::detail::aggregate::for_each_field_with_name(constant, [&](std::string_view, const auto& field) { sum += field; });
     CHECK(sum == 7);
 
     HundredFields hundred;
     count = 0;
-    r::pfr::for_each_field_with_name(hundred, [&](std::string_view name, int& field, std::size_t index) {
+    r::detail::aggregate::for_each_field_with_name(hundred, [&](std::string_view name, int& field, std::size_t index) {
         CHECK(name == std::format("f{:02}", index));
         field = static_cast<int>(index);
         ++count;
@@ -511,6 +518,12 @@ void enum_tests() {
     CHECK(str_to_enum<Choice>("SECOND") == Choice::second);
     CHECK(!str_to_enum<Choice>("SECOND", true));
     CHECK(str_to_enum<Unscoped>("unscoped_one") == unscoped_one);
+    CHECK(enum_to_str(unscoped_zero) == "unscoped_zero");
+    CHECK(!str_to_enum<Unscoped>("missing"));
+    CHECK(str_to_enum<UnscopedNegative>("negative_low") == negative_low);
+    CHECK(enum_to_str(negative_high) == "negative_high");
+    CHECK(str_to_enum<UnscopedZero>("zero_only") == zero_only);
+    CHECK(str_to_enum<UnscopedFlags>("unscoped_read|unscoped_write") == static_cast<UnscopedFlags>(3));
     CHECK(enum_to_str(Bounds::low) == "low");
     CHECK(enum_to_str(Bounds::high) == "high");
     CHECK(!enum_to_str(Bounds::below));

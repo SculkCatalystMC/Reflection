@@ -71,9 +71,6 @@ consteval std::string_view enumerator_name() {
 #endif
 }
 
-template <typename E, E V>
-struct enum_constant {};
-
 template <typename U, auto I>
 consteval bool in_range() {
     if constexpr (std::is_signed_v<decltype(I)> && std::is_signed_v<U>) {
@@ -89,9 +86,15 @@ template <typename E, auto I>
 consteval auto entry() -> std::pair<E, std::string_view> {
     using U = std::underlying_type_t<E>;
     if constexpr (in_range<U, I>()) {
-        if constexpr (requires { typename enum_constant<E, static_cast<E>(I)>; }) {
+#if defined(__clang__) && __clang_major__ >= 16
+        // Probe names without an out-of-range enum cast; only named values are converted below.
+        constexpr auto name = enumerator_name<__builtin_bit_cast(E, static_cast<U>(I))>();
+        if constexpr (!name.empty()) { return {static_cast<E>(I), name}; }
+#else
+        if constexpr (requires { typename std::integral_constant<E, static_cast<E>(I)>; }) {
             return {static_cast<E>(I), enumerator_name<static_cast<E>(I)>()};
         }
+#endif
     }
     return {};
 }
