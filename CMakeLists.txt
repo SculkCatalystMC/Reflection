@@ -42,10 +42,6 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(reflection INTERFACE -Wall -Wextra)
 endif()
 
-if(NOT MSVC)
-    target_compile_options(reflection INTERFACE -fvisibility=hidden)
-endif()
-
 if(REFLECTION_ENABLE_JSON)
     include(FetchContent)
     FetchContent_Declare(
