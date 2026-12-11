@@ -79,6 +79,7 @@ public:
 } // namespace sculk::reflection
 
 template <typename T, sculk::reflection::fixed_number<T> Min, sculk::reflection::fixed_number<T> Max>
+// NOLINTNEXTLINE(cert-dcl58-cpp) -- formatter specialization for a program-defined type.
 struct std::formatter<sculk::reflection::ranged<T, Min, Max>> : std::formatter<T> {
     /// @brief Format the stored value using the underlying type's formatter.
     /// @param num Wrapper to format.

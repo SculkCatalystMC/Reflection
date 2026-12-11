@@ -83,7 +83,8 @@ template <typename T, reflection::detail::adapters::key_formatter F>
             if (!opts.ignore_comments)
                 if (auto result = detail::preserve_alias_comments(fy_document_root(document.get()), input, true); !result)
                     return std::unexpected(result.error());
-            auto flags = static_cast<fy_emitter_cfg_flags>(FYECF_MODE_ORIGINAL | (opts.ignore_comments ? 0 : FYECF_OUTPUT_COMMENTS));
+            auto flags =
+                static_cast<fy_emitter_cfg_flags>(FYECF_MODE_ORIGINAL | (opts.ignore_comments ? 0U : static_cast<unsigned>(FYECF_OUTPUT_COMMENTS)));
             std::unique_ptr<char, decltype(&std::free)> text(fy_emit_document_to_string(document.get(), flags), &std::free);
             if (!text) return std::unexpected("cannot emit YAML stream document");
             auto value = yaml::document::parse(text.get(), opts);

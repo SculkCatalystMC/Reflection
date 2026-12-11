@@ -48,9 +48,11 @@ struct JsonPolicies {
     std::optional<int> optional{7};
 };
 struct JsonFormattedChild {
-    int item_count{3};
+    int                           item_count{3};
     r::renamed<int, "fixed-name"> fixed{4};
-    std::map<std::string, int> values{{"untouched", 5}};
+    std::map<std::string, int>    values{
+        {"untouched", 5}
+    };
 };
 struct JsonFormatted {
     std::vector<JsonFormattedChild> nested{{}};
@@ -149,27 +151,34 @@ int test_json() {
     auto pretty = j::serialize(JsonPolicies{42, {}}, keep);
     if (!pretty || *pretty != "{\n  \"number\": 42,\n  \"optional\": null\n}") return 56;
     keep.ensure_ascii = true;
-    auto unicode = j::serialize(std::string{"\xf0\x9f\x98\x80"}, keep);
+    auto unicode      = j::serialize(std::string{"\xf0\x9f\x98\x80"}, keep);
     if (!unicode || *unicode != R"("\ud83d\ude00")") return 57;
-    auto nested = j::serialize(std::vector<std::vector<std::string>>{{"a,\"b", "\xc3\xa9"}, {}}, keep);
+    auto nested = j::serialize(
+        std::vector<std::vector<std::string>>{
+            {"a,\"b", "\xc3\xa9"},
+            {}
+    },
+        keep
+    );
     if (!nested || *nested != "[\n  [\n    \"a,\\\"b\",\n    \"\\u00e9\"\n  ],\n  []\n]") return 60;
     j::serialization_options enum_names;
     enum_names.enum_cast_prefer_string = true;
-    auto named = j::serialize(JsonColor::red, enum_names);
+    auto named                         = j::serialize(JsonColor::red, enum_names);
     if (!named || *named != R"("rouge")") return 58;
     j::deserialization_options enum_case;
     enum_case.enum_cast_case_sensitive = true;
     if (j::parse<JsonColor>(R"("ROUGE")", enum_case)) return 59;
     if (j::parse<JsonPolicies>(R"({"extra":[1,]})") || j::parse<std::map<std::string, std::optional<int>>>(R"({"a":null,"a":1})")) return 55;
-    if (!j::parse<JsonPolicies>(R"({"extra":{"large":[1e1000,123456789012345678901234567890]}})") ||
-        j::parse<JsonPolicies>(R"({"extra":{"large":[01]}})") ||
-        j::parse<JsonPolicies>(R"({"extra":{"large":[1e+]}})")) return 63;
+    if (!j::parse<JsonPolicies>(R"({"extra":{"large":[1e1000,123456789012345678901234567890]}})")
+        || j::parse<JsonPolicies>(R"({"extra":{"large":[01]}})") || j::parse<JsonPolicies>(R"({"extra":{"large":[1e+]}})"))
+        return 63;
     auto formatter = [](std::string_view name) { return "x_" + std::string(name); };
     auto formatted = j::serialize<true>(JsonFormatted{}, formatter);
     if (!formatted || *formatted != R"({"x_nested":[{"fixed-name":4,"x_item_count":3,"x_values":{"untouched":5}}]})") return 64;
     auto formatted_read = j::parse<JsonFormatted>(*formatted, formatter);
-    if (!formatted_read || formatted_read->nested.size() != 1 || formatted_read->nested[0].item_count != 3 ||
-        *formatted_read->nested[0].fixed != 4 || formatted_read->nested[0].values.at("untouched") != 5) return 65;
+    if (!formatted_read || formatted_read->nested.size() != 1 || formatted_read->nested[0].item_count != 3 || *formatted_read->nested[0].fixed != 4
+        || formatted_read->nested[0].values.at("untouched") != 5)
+        return 65;
     auto collision = [](std::string_view) { return "fixed-name"; };
     if (j::serialize(JsonFormattedChild{}, collision) || j::parse<JsonFormattedChild>("{}", collision)) return 66;
     auto decoded = j::parse<JsonParent>(*encoded);
@@ -303,55 +312,57 @@ int test_json() {
     load_options.serialize.indent = 2;
     JsonPolicies file_value;
     if (!j::load_file(file_value, path, load_options)) return 61;
-    auto created = r::file_utils::read_file(path);
-    bool file_ok = created && *created && (**created).find('\n') != std::string::npos;
+    auto created                   = r::file_utils::read_file(path);
+    bool file_ok                   = created && *created && (**created).find('\n') != std::string::npos;
     load_options.rewrite_condition = j::load_options::policy::never_rewrite;
-    file_value.number = 99;
-    file_ok = file_ok && j::load_file(file_value, path, load_options).has_value() && file_value.number == 42;
-    auto unchanged = r::file_utils::read_file(path);
-    file_ok = file_ok && unchanged && *unchanged && **unchanged == **created;
-    file_ok = file_ok && r::file_utils::write_file(path, "{").has_value();
+    file_value.number              = 99;
+    file_ok                        = file_ok && j::load_file(file_value, path, load_options).has_value() && file_value.number == 42;
+    auto unchanged                 = r::file_utils::read_file(path);
+    file_ok                        = file_ok && unchanged && *unchanged && **unchanged == **created;
+    file_ok                        = file_ok && r::file_utils::write_file(path, "{").has_value();
     std::string failed_input;
-    auto invalid_read = j::load_file(file_value, path, formatter, load_options, [&](std::string_view text) { failed_input = text; });
-    auto preserved_invalid = r::file_utils::read_file(path);
+    auto        invalid_read      = j::load_file(file_value, path, formatter, load_options, [&](std::string_view text) { failed_input = text; });
+    auto        preserved_invalid = r::file_utils::read_file(path);
     file_ok = file_ok && !invalid_read && failed_input == "{" && preserved_invalid && *preserved_invalid && **preserved_invalid == "{";
     std::string detailed_error, detailed_input;
-    bool has_input = false;
-    auto detailed_handler = [&](std::string_view error, std::optional<std::string_view> input) {
+    bool        has_input        = false;
+    auto        detailed_handler = [&](std::string_view error, std::optional<std::string_view> input) {
         detailed_error = error;
-        has_input = input.has_value();
+        has_input      = input.has_value();
         detailed_input = input ? std::string(*input) : std::string{};
     };
-    auto detailed_read = j::load_file(file_value, path, formatter, load_options, detailed_handler);
-    file_ok = file_ok && !detailed_read && detailed_error == detailed_read.error() && has_input && detailed_input == "{";
-    auto missing_read = j::load_file(file_value, path / "missing", formatter, j::deserialization_options{}, detailed_handler);
-    file_ok = file_ok && !missing_read && detailed_error == missing_read.error() && !has_input;
-    auto write_error = j::save_file(file_value, path / "child", formatter, j::serialization_options{}, detailed_handler);
-    file_ok = file_ok && !write_error && detailed_error == write_error.error() && !has_input;
-    double non_finite = std::numeric_limits<double>::infinity();
-    auto failing_rewrite_options = load_options;
+    auto detailed_read             = j::load_file(file_value, path, formatter, load_options, detailed_handler);
+    file_ok                        = file_ok && !detailed_read && detailed_error == detailed_read.error() && has_input && detailed_input == "{";
+    auto missing_read              = j::load_file(file_value, path / "missing", formatter, j::deserialization_options{}, detailed_handler);
+    file_ok                        = file_ok && !missing_read && detailed_error == missing_read.error() && !has_input;
+    auto write_error               = j::save_file(file_value, path / "child", formatter, j::serialization_options{}, detailed_handler);
+    file_ok                        = file_ok && !write_error && detailed_error == write_error.error() && !has_input;
+    double non_finite              = std::numeric_limits<double>::infinity();
+    auto   failing_rewrite_options = load_options;
     failing_rewrite_options.rewrite_condition = j::load_options::policy::always_rewrite;
-    auto failing_rewrite = j::load_file(non_finite, path, formatter, failing_rewrite_options, detailed_handler);
-    file_ok = file_ok && !failing_rewrite && detailed_error == failing_rewrite.error() && has_input && detailed_input == "{";
-    file_ok = file_ok && r::file_utils::write_file(path, "").has_value();
+    auto failing_rewrite                      = j::load_file(non_finite, path, formatter, failing_rewrite_options, detailed_handler);
+    file_ok         = file_ok && !failing_rewrite && detailed_error == failing_rewrite.error() && has_input && detailed_input == "{";
+    file_ok         = file_ok && r::file_utils::write_file(path, "").has_value();
     auto empty_read = j::load_file(file_value, path, formatter, load_options, detailed_handler);
-    file_ok = file_ok && !empty_read && detailed_error == empty_read.error() && has_input && detailed_input.empty();
-    file_ok = file_ok && r::file_utils::write_file(path, "{").has_value();
+    file_ok         = file_ok && !empty_read && detailed_error == empty_read.error() && has_input && detailed_input.empty();
+    file_ok         = file_ok && r::file_utils::write_file(path, "{").has_value();
     failed_input.clear();
     load_options.rewrite_condition = j::load_options::policy::rewrite_on_error;
-    auto invalid_load = j::load_file(file_value, path, formatter, load_options, [&](std::string_view text) { failed_input = text; });
-    auto recovered = r::file_utils::read_file(path);
-    file_ok = file_ok && !invalid_load && failed_input == "{" && recovered && *recovered &&
-              j::parse<JsonPolicies>(**recovered, formatter).has_value();
+    auto invalid_load              = j::load_file(file_value, path, formatter, load_options, [&](std::string_view text) { failed_input = text; });
+    auto recovered                 = r::file_utils::read_file(path);
+    file_ok =
+        file_ok && !invalid_load && failed_input == "{" && recovered && *recovered && j::parse<JsonPolicies>(**recovered, formatter).has_value();
     std::string save_error;
-    auto invalid_save = j::save_file(std::numeric_limits<double>::infinity(), path, formatter, j::serialization_options{},
-                                     [&](std::string_view error) { save_error = error; });
+    auto        invalid_save =
+        j::save_file(std::numeric_limits<double>::infinity(), path, formatter, j::serialization_options{}, [&](std::string_view error) {
+            save_error = error;
+        });
     file_ok = file_ok && !invalid_save && save_error == invalid_save.error();
     file_ok = file_ok && j::save_file(JsonFormatted{}, path, formatter).has_value();
     JsonFormatted file_formatted;
     file_formatted.nested.clear();
-    file_ok = file_ok && j::load_file(file_formatted, path, formatter).has_value() &&
-              file_formatted.nested.size() == 1 && file_formatted.nested[0].item_count == 3;
+    file_ok = file_ok && j::load_file(file_formatted, path, formatter).has_value() && file_formatted.nested.size() == 1
+           && file_formatted.nested[0].item_count == 3;
     std::filesystem::remove(path, ec);
     if (ec || !file_ok) return 62;
     auto flags      = j::serialize(static_cast<JsonPermission>(3));

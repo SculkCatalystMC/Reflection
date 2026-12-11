@@ -89,8 +89,8 @@ public:
         if (!document_) return std::unexpected("empty YAML document");
         if (opts.indent < 0 || opts.indent > 9) return std::unexpected("YAML indentation must be between 0 and 9");
         auto flags = static_cast<fy_emitter_cfg_flags>(
-            FYECF_MODE_ORIGINAL | FYECF_DOC_START_MARK_ON | FYECF_DOC_END_MARK_ON | (opts.ignore_comments ? 0 : FYECF_OUTPUT_COMMENTS)
-            | FYECF_INDENT(opts.indent)
+            FYECF_MODE_ORIGINAL | FYECF_DOC_START_MARK_ON | FYECF_DOC_END_MARK_ON
+            | (opts.ignore_comments ? 0U : static_cast<unsigned>(FYECF_OUTPUT_COMMENTS)) | FYECF_INDENT(opts.indent)
         );
         std::unique_ptr<char, decltype(&std::free)> output(fy_emit_document_to_string(document_.get(), flags), &std::free);
         if (!output) return std::unexpected("cannot emit YAML document");

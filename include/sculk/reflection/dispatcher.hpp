@@ -110,6 +110,7 @@ private:
 } // namespace sculk::reflection
 
 template <typename T, sculk::reflection::concepts::is_dispatcher_listener<T> L, bool CallInit>
+// NOLINTNEXTLINE(cert-dcl58-cpp) -- formatter specialization for a program-defined type.
 struct std::formatter<sculk::reflection::dispatcher<T, L, CallInit>> : std::formatter<T> {
     /// @brief Format the stored value using the underlying type's formatter.
     /// @param dispatcher Wrapper to format.

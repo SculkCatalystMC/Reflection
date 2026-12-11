@@ -91,13 +91,12 @@ std::expected<T, std::string> parse_number(std::string_view text) {
         auto digits = text;
         if (!digits.empty() && (digits.front() == '+' || digits.front() == '-')) digits.remove_prefix(1);
         const bool hexadecimal = std::is_integral_v<T> && digits.starts_with("0x");
-        auto       is_digit    = [hexadecimal](char ch) {
-            return (ch >= '0' && ch <= '9') || (hexadecimal && ((ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')));
-        };
+        auto is_digit = [](char ch, bool hex) { return (ch >= '0' && ch <= '9') || (hex && ((ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))); };
         normalized.reserve(text.size());
         for (std::size_t i = 0; i < text.size(); ++i) {
             if (text[i] != '_') normalized.push_back(text[i]);
-            else if (i == 0 || i + 1 == text.size() || !is_digit(text[i - 1]) || !is_digit(text[i + 1])) return std::unexpected(error);
+            else if (i == 0 || i + 1 == text.size() || !is_digit(text[i - 1], hexadecimal) || !is_digit(text[i + 1], hexadecimal))
+                return std::unexpected(error);
         }
         text = normalized;
     }
@@ -399,8 +398,8 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
             [&]<std::size_t... I>(std::index_sequence<I...>) {
                 (([&] {
                      if (present.contains((*names)[I])) return;
-                     auto& field = *aggregate::pointer_at<I>(fields);
-                     if constexpr (is_optional_field<decltype(field)>()) reset_optional(field);
+                     if constexpr (is_optional_field<decltype(*aggregate::pointer_at<I>(fields))>())
+                         reset_optional(*aggregate::pointer_at<I>(fields));
                      else if (opts.check_missing_fields && missing_status) missing_status = std::unexpected("missing field: " + (*names)[I]);
                  }()),
                  ...);

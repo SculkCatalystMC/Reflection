@@ -63,6 +63,7 @@ struct fixed_number {
 } // namespace sculk::reflection
 
 template <typename T>
+// NOLINTNEXTLINE(cert-dcl58-cpp) -- formatter specialization for a program-defined type.
 struct std::formatter<sculk::reflection::fixed_number<T>> : std::formatter<T> {
     /// @brief Format the stored number using its standard formatter.
     /// @param num Number to format.

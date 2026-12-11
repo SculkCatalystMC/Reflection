@@ -13,8 +13,7 @@
 #include <functional>
 #include <unordered_set>
 
-namespace sculk::reflection::jsonc {
-namespace detail {
+namespace sculk::reflection::jsonc::detail {
 
 template <typename T>
 consteval bool is_optional_field() {
@@ -350,5 +349,4 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
     }
 }
 
-} // namespace detail
-} // namespace sculk::reflection::jsonc
+} // namespace sculk::reflection::jsonc::detail

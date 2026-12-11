@@ -108,8 +108,9 @@ inline std::expected<void, std::string> validate_ignored(simdjson::ondemand::val
         if (!value) return std::unexpected("invalid JSON null");
         return {};
     }
+    default:
+        return std::unexpected("invalid JSON value");
     }
-    return std::unexpected("invalid JSON value");
 }
 
 template <typename T, typename Input, typename F>
@@ -126,6 +127,36 @@ void reset_optional(T& target) {
     using V = std::remove_cvref_t<T>;
     if constexpr (renamed_traits<V>::value) reset_optional(target.storage());
     else if constexpr (optional_traits<V>::value) target.reset();
+}
+
+template <std::size_t I, typename Fields, typename F>
+void read_object_field(
+    Fields&                           fields,
+    simdjson::ondemand::field&        field,
+    bool&                             seen,
+    std::expected<void, std::string>& status,
+    const deserialization_options&    opts,
+    F&                                formatter
+) {
+    bool is_null{};
+    if (auto error = field.value().is_null().get(is_null)) status = json_error(error);
+    else if (is_null) {
+        reset_optional(*aggregate::pointer_at<I>(fields));
+        if constexpr (!is_optional_field<decltype(*aggregate::pointer_at<I>(fields))>()) seen = false;
+    } else status = read_value(*aggregate::pointer_at<I>(fields), field.value(), opts, formatter);
+}
+
+template <std::size_t I, typename Fields, typename Names>
+void check_missing_field(
+    Fields&                           fields,
+    const Names&                      names,
+    bool                              seen,
+    std::expected<void, std::string>& status,
+    const deserialization_options&    opts
+) {
+    if (seen) return;
+    if constexpr (is_optional_field<decltype(*aggregate::pointer_at<I>(fields))>()) reset_optional(*aggregate::pointer_at<I>(fields));
+    else if (opts.check_missing_fields && status) status = std::unexpected("missing field: " + names[I]);
 }
 
 template <typename T, typename Input>
@@ -269,19 +300,9 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
             bool                             matched = false;
             std::expected<void, std::string> status;
             [&]<std::size_t... I>(std::index_sequence<I...>) {
-                ((key == (*names)[I] ? static_cast<void>(
-                                           matched = true,
-                                           seen[I] = true,
-                                           [&] {
-                                               bool is_null{};
-                                               if (auto error = field.value().is_null().get(is_null)) status = json_error(error);
-                                               else if (is_null) {
-                                                   reset_optional(*aggregate::pointer_at<I>(fields));
-                                                   if constexpr (!is_optional_field<decltype(*aggregate::pointer_at<I>(fields))>()) seen[I] = false;
-                                               } else status = read_value(*aggregate::pointer_at<I>(fields), field.value(), opts, formatter);
-                                           }()
-                                       )
-                                     : void()),
+                ((key == (*names)[I]
+                      ? static_cast<void>(matched = true, seen[I] = true, read_object_field<I>(fields, field, seen[I], status, opts, formatter))
+                      : void()),
                  ...);
             }(std::make_index_sequence<count>{});
             if (!matched) {
@@ -292,13 +313,7 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
         }
         std::expected<void, std::string> missing_status;
         [&]<std::size_t... I>(std::index_sequence<I...>) {
-            (([&] {
-                 if (seen[I]) return;
-                 auto& field = *aggregate::pointer_at<I>(fields);
-                 if constexpr (is_optional_field<decltype(field)>()) reset_optional(field);
-                 else if (opts.check_missing_fields && missing_status) missing_status = std::unexpected("missing field: " + (*names)[I]);
-             }()),
-             ...);
+            (check_missing_field<I>(fields, *names, seen[I], missing_status, opts), ...);
         }(std::make_index_sequence<count>{});
         return missing_status;
     } else {

@@ -183,7 +183,9 @@ struct JsoncOnlyOptional {
     r::annotated<std::optional<int>, "optional comment"> value{std::optional<int>{9}};
 };
 struct JsoncCommentedArray {
-    r::annotated<std::vector<int>, "ports"> ports{{80, 443}};
+    r::annotated<std::vector<int>, "ports"> ports{
+        {80, 443}
+    };
 };
 struct JsoncCommentedInner {
     r::annotated<int, "default"> value{1};
@@ -489,18 +491,19 @@ void sequence_comments() {
     value.ports.storage().push_back(8080);
     CHECK(j::save_file(value, path));
     auto content = r::file_utils::read_file(path);
-    CHECK(content && *content && (**content).find("first port") != std::string::npos
-          && (**content).find("second port") != std::string::npos && (**content).find("all ports") != std::string::npos);
+    CHECK(
+        content && *content && (**content).find("first port") != std::string::npos && (**content).find("second port") != std::string::npos
+        && (**content).find("all ports") != std::string::npos
+    );
     CHECK(r::file_utils::write_file(path, input));
     value.ports.storage()[0] = 81;
     CHECK(j::save_file(value, path));
     content = r::file_utils::read_file(path);
-    CHECK(content && *content && (**content).find("first port") == std::string::npos
-          && (**content).find("second port") != std::string::npos);
+    CHECK(content && *content && (**content).find("first port") == std::string::npos && (**content).find("second port") != std::string::npos);
     constexpr std::string_view object_input = "{ \"items\": [ { // item\n // value comment\n \"value\": 1 } ] }";
     CHECK(r::file_utils::write_file(path, object_input));
     JsoncCommentedObjects objects;
-    j::load_options options;
+    j::load_options       options;
     options.rewrite_condition = j::load_options::policy::never_rewrite;
     CHECK(j::load_file(objects, path, options));
     if (!objects.items.empty()) {
@@ -788,7 +791,7 @@ void files() {
     std::error_code             ec;
     std::filesystem::remove(path, ec);
     CHECK(!ec);
-    Settings   input;
+    Settings        input;
     j::load_options missing;
     missing.create_if_missing = false;
     CHECK(!j::load_file(input, path, missing));
@@ -800,7 +803,7 @@ void files() {
     auto saved  = j::save_file(input, path);
     CHECK(saved.has_value());
     if (saved) {
-        Settings   output;
+        Settings        output;
         j::load_options opts;
         opts.rewrite_condition = j::load_options::policy::never_rewrite;
         auto loaded            = j::load_file(output, path, opts);
@@ -823,29 +826,29 @@ void files() {
     j::load_options no_rewrite;
     no_rewrite.rewrite_condition = j::load_options::policy::never_rewrite;
     std::string invalid_input;
-    auto invalid = j::load_file(input, path, r::builtin_key_formatter::default_key_formatter, no_rewrite,
-                                [&](std::string_view text) { invalid_input = text; });
+    auto        invalid =
+        j::load_file(input, path, r::builtin_key_formatter::default_key_formatter, no_rewrite, [&](std::string_view text) { invalid_input = text; });
     CHECK(!invalid);
     CHECK(invalid_input == "{\"count\": 1} trailing");
     std::string detailed_error, detailed_input;
-    bool has_input = false;
-    auto detailed_handler = [&](std::string_view error, std::optional<std::string_view> text) {
+    bool        has_input        = false;
+    auto        detailed_handler = [&](std::string_view error, std::optional<std::string_view> text) {
         detailed_error = error;
-        has_input = text.has_value();
+        has_input      = text.has_value();
         detailed_input = text ? std::string(*text) : std::string{};
     };
     auto detailed_read = j::load_file(input, path, no_rewrite, detailed_handler);
     CHECK(!detailed_read && detailed_error == detailed_read.error() && has_input && detailed_input == "{\"count\": 1} trailing");
     j::load_options missing_options;
     missing_options.create_if_missing = false;
-    auto missing_read = j::load_file(input, path / "missing", missing_options, detailed_handler);
+    auto missing_read                 = j::load_file(input, path / "missing", missing_options, detailed_handler);
     CHECK(!missing_read && detailed_error == missing_read.error() && !has_input);
     auto write_error = j::save_file(input, path / "child", j::serialization_options{}, detailed_handler);
     CHECK(!write_error && detailed_error == write_error.error() && !has_input);
-    double non_finite = std::numeric_limits<double>::infinity();
-    auto failing_rewrite_options = no_rewrite;
+    double non_finite                         = std::numeric_limits<double>::infinity();
+    auto   failing_rewrite_options            = no_rewrite;
     failing_rewrite_options.rewrite_condition = j::load_options::policy::always_rewrite;
-    auto failing_rewrite = j::load_file(non_finite, path, failing_rewrite_options, detailed_handler);
+    auto failing_rewrite                      = j::load_file(non_finite, path, failing_rewrite_options, detailed_handler);
     CHECK(!failing_rewrite && detailed_error == failing_rewrite.error() && has_input && detailed_input == "{\"count\": 1} trailing");
     CHECK(r::file_utils::write_file(path, ""));
     auto empty_read = j::load_file(input, path, no_rewrite, detailed_handler);
@@ -857,14 +860,15 @@ void files() {
     CHECK(content && *content && (**content).find("trailing") != std::string::npos);
     CHECK(!j::save_file(input, path / "child"));
     std::string diagnostic;
-    auto invalid_save = j::save_file(std::numeric_limits<double>::infinity(), path, j::serialization_options{},
-                                     [&](std::string_view error) { diagnostic = error; });
+    auto        invalid_save =
+        j::save_file(std::numeric_limits<double>::infinity(), path, j::serialization_options{}, [&](std::string_view error) { diagnostic = error; });
     CHECK(!invalid_save && diagnostic == invalid_save.error());
-    std::string failed_input;
+    std::string     failed_input;
     j::load_options rewrite_error;
     rewrite_error.rewrite_condition = j::load_options::policy::rewrite_on_error;
-    auto invalid_with_handler = j::load_file(input, path, r::builtin_key_formatter::default_key_formatter, rewrite_error,
-                                             [&](std::string_view text) { failed_input = text; });
+    auto invalid_with_handler = j::load_file(input, path, r::builtin_key_formatter::default_key_formatter, rewrite_error, [&](std::string_view text) {
+        failed_input = text;
+    });
     CHECK(!invalid_with_handler && failed_input == "{\"count\": 1} trailing");
     std::filesystem::remove(path, ec);
     CHECK(!ec);
@@ -888,7 +892,7 @@ void nested_files() {
     input.replicas.push_back(input.primary);
     CHECK(j::save_file(input, path));
 
-    NestedConfig result;
+    NestedConfig    result;
     j::load_options opts;
     opts.rewrite_condition = j::load_options::policy::never_rewrite;
     auto loaded            = j::load_file(result, path, opts);

@@ -9,6 +9,8 @@
 
 #include "sculk/reflection/yaml/detail/deserialization.hpp"
 
+#include <ranges>
+
 namespace sculk::reflection::yaml::detail {
 
 struct scalar_edit {
@@ -307,10 +309,10 @@ inline std::expected<std::string, std::string> rewrite(std::string_view input, s
     std::ranges::sort(edits, {}, &scalar_edit::begin);
     std::string output(input);
     std::size_t end = output.size();
-    for (auto it = edits.rbegin(); it != edits.rend(); ++it) {
-        if (it->end > end) return std::unexpected("overlapping YAML scalar locations");
-        output.replace(it->begin, it->end - it->begin, it->replacement);
-        end = it->begin;
+    for (const auto& edit : std::views::reverse(edits)) {
+        if (edit.end > end) return std::unexpected("overlapping YAML scalar locations");
+        output.replace(edit.begin, edit.end - edit.begin, edit.replacement);
+        end = edit.begin;
     }
     document_ptr check(fy_document_build_from_string(&config, output.data(), output.size()), fy_document_destroy);
     if (!check || !same_tree(fy_document_root(check.get()), fy_document_root(target.get())))

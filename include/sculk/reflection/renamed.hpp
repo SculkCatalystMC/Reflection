@@ -140,6 +140,7 @@ private:
 } // namespace sculk::reflection
 
 template <typename T, size_t N, sculk::reflection::fixed_string<N> AliasName>
+// NOLINTNEXTLINE(cert-dcl58-cpp) -- formatter specialization for a program-defined type.
 struct std::formatter<sculk::reflection::renamed<T, AliasName>> : std::formatter<T> {
     /// @brief Format the stored value using the underlying type's formatter.
     /// @param str Wrapper to format.

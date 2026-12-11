@@ -17,8 +17,8 @@ struct tagged {
     std::string tag;
     T           value{};
 
-    T&       storage() { return value; }
-    const T& storage() const { return value; }
+    [[nodiscard]] T&       storage() { return value; }
+    [[nodiscard]] const T& storage() const { return value; }
 };
 
 } // namespace sculk::reflection::yaml

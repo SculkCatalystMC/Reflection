@@ -92,7 +92,7 @@ std::expected<node_ptr, std::string> write(
                 status = std::unexpected("cannot append YAML sequence item");
                 return;
             }
-            child->release();
+            (void)child->release();
         };
         if constexpr (traits::tuple_traits<V>::value) std::apply([&](const auto&... items) { (append(items), ...); }, value);
         else
@@ -129,8 +129,8 @@ std::expected<node_ptr, std::string> write(
                 status = std::unexpected("cannot append YAML mapping");
                 return;
             }
-            key.release();
-            child->release();
+            (void)key.release(); // NOLINT(bugprone-unused-return-value) -- ownership passed to the mapping
+            (void)child->release();
         };
         if constexpr (traits::map_traits<V>::value) {
             for (const auto& [key, element] : value) append(key, element);
@@ -193,7 +193,7 @@ template <typename T, typename F>
     auto root = write(document.get(), value, opts, formatter);
     if (!root) return std::unexpected(root.error());
     if (fy_document_set_root(document.get(), root->get())) return std::unexpected("cannot set YAML document root");
-    root->release();
+    (void)root->release();
     auto flags = static_cast<fy_emitter_cfg_flags>(FYECF_MODE_ORIGINAL | FYECF_OUTPUT_COMMENTS | FYECF_INDENT(opts.indent));
     std::unique_ptr<char, decltype(&std::free)> output(fy_emit_document_to_string(document.get(), flags), &std::free);
     if (!output) return std::unexpected("cannot emit YAML document");

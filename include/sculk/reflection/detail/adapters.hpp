@@ -153,7 +153,7 @@ consteval bool unique_field_names(std::index_sequence<I...>) {
 
 template <typename T, key_formatter F, std::size_t... I>
 std::expected<std::array<std::string, sizeof...(I)>, std::string> formatted_field_names(F& formatter, std::index_sequence<I...>) {
-    auto make_name = [&]<std::size_t Index>() -> std::string {
+    [[maybe_unused]] auto make_name = [&]<std::size_t Index>() -> std::string {
         if constexpr (renamed_traits<field_type<T, Index>>::value) return std::string(field_name<T, Index>());
         else return std::string(std::invoke(formatter, aggregate::name<T, Index>()));
     };

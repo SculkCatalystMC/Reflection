@@ -13,8 +13,7 @@
 #include <expected>
 #include <functional>
 
-namespace sculk::reflection::jsonc {
-namespace detail {
+namespace sculk::reflection::jsonc::detail {
 
 template <bool O, bool A, typename T, typename F>
 std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const serialization_options& opts, F& formatter) {
@@ -181,5 +180,4 @@ std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const 
     }
 }
 
-} // namespace detail
-} // namespace sculk::reflection::jsonc
+} // namespace sculk::reflection::jsonc::detail

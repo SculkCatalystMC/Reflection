@@ -44,7 +44,10 @@ struct fixed_string {
     /// @return Pointer to the character buffer, whose final slot is initially null.
     [[nodiscard]] constexpr const char* c_str() const noexcept { return buffer_.data(); }
     /// @return A view of all N characters, including embedded nulls.
-    [[nodiscard]] constexpr std::string_view view() const noexcept { return {buffer_.data(), N}; }
+    [[nodiscard]] constexpr std::string_view view() const noexcept {
+        if constexpr (N == 0) return {};
+        else return {buffer_.data(), N};
+    }
     /// @return An owning copy of all N characters.
     [[nodiscard]] constexpr std::string str() const { return std::string(view()); }
     /// @return The number of stored characters excluding the terminator.
@@ -89,6 +92,7 @@ fixed_string(char const (&)[N]) -> fixed_string<N - 1>;
 } // namespace sculk::reflection
 
 template <size_t N>
+// NOLINTNEXTLINE(cert-dcl58-cpp) -- formatter specialization for a program-defined type.
 struct std::formatter<sculk::reflection::fixed_string<N>> : std::formatter<std::string_view> {
     /// @brief Format the fixed string as a string view.
     /// @param str String to format.

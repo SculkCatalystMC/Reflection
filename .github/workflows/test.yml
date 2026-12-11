@@ -60,7 +60,12 @@ jobs:
                 -DREFLECTION_ENABLE_YAML="$yaml" \
                 -DCMAKE_BUILD_TYPE=Release
               cmake --build "build-$compiler-$backend" --config Release --parallel 2
-              ctest --test-dir "build-$compiler-$backend" -C Release --output-on-failure --no-tests=error
+              if ! ctest --test-dir "build-$compiler-$backend" -C Release --output-on-failure --no-tests=error; then
+                if [ "$RUNNER_OS" = macOS ]; then
+                  lldb --batch -o run -o "thread backtrace all" -- "build-$compiler-$backend/reflection_tests" || true
+                fi
+                exit 1
+              fi
               echo "::endgroup::"
             done
           done

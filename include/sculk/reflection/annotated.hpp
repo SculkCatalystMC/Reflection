@@ -161,7 +161,7 @@ public:
     friend std::ostream& operator<<(std::ostream& os, const annotated& annotated) { return os << annotated.storage(); }
 
 private:
-    T                        storage_;
+    T                        storage_{};
     std::vector<std::string> comments_{Comments.str()...};
 };
 // NOLINTEND(google-explicit-constructor)
@@ -169,6 +169,7 @@ private:
 } // namespace sculk::reflection
 
 template <typename T, sculk::reflection::fixed_string... Comments>
+// NOLINTNEXTLINE(cert-dcl58-cpp) -- formatter specialization for a program-defined type.
 struct std::formatter<sculk::reflection::annotated<T, Comments...>> : std::formatter<T> {
     /// @brief Format the stored value using the underlying type's formatter.
     /// @param annotated Wrapper to format.
