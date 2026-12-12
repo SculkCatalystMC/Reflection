@@ -38,7 +38,7 @@ struct deserialization_options {
     bool enum_cast_case_sensitive = false;
     /// @brief Preserve parsed float text when conversion changes its decimal value.
     bool float_keep_precision = true;
-    /// @brief Report missing non-optional fields.
+    /// @brief Report missing fields except optionals and variants containing std::monostate.
     bool check_missing_fields = false;
     /// @brief Report unknown fields.
     bool check_unknown_fields = false;

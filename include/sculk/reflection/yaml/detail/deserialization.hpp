@@ -146,6 +146,35 @@ std::expected<T, std::string> parse_number(std::string_view text) {
 }
 
 template <typename T>
+consteval bool numeric_variant_alternative() {
+    using V = std::remove_cvref_t<T>;
+    if constexpr (traits::optional_traits<V>::value) return numeric_variant_alternative<typename V::value_type>();
+    else if constexpr (
+        traits::renamed_traits<V>::value || annotated_traits<V>::value || ranged_traits<V>::value || dispatcher_traits<V>::value
+        || tagged_traits<V>::value
+    )
+        return numeric_variant_alternative<decltype(std::declval<V&>().storage())>();
+    else return std::is_arithmetic_v<V>;
+}
+
+template <typename T>
+consteval bool string_variant_alternative() {
+    using V = std::remove_cvref_t<T>;
+    if constexpr (traits::optional_traits<V>::value) return string_variant_alternative<typename V::value_type>();
+    else if constexpr (traits::renamed_traits<V>::value || annotated_traits<V>::value || dispatcher_traits<V>::value || tagged_traits<V>::value)
+        return string_variant_alternative<decltype(std::declval<V&>().storage())>();
+    else return std::same_as<V, std::string>;
+}
+
+template <typename T>
+consteval bool null_variant_alternative() {
+    using V = std::remove_cvref_t<T>;
+    if constexpr (traits::renamed_traits<V>::value || annotated_traits<V>::value || dispatcher_traits<V>::value || tagged_traits<V>::value)
+        return null_variant_alternative<decltype(std::declval<V&>().storage())>();
+    else return traits::optional_traits<V>::value || std::same_as<V, std::nullptr_t> || std::same_as<V, std::monostate>;
+}
+
+template <typename T>
 void read_key_comments(T& value, fy_node* key, fy_node* child, fy_node* inherited, fy_node* mapping_end, bool parent_comment, bool ignore_comments) {
     using V = std::remove_cvref_t<T>;
     if constexpr (traits::renamed_traits<V>::value || tagged_traits<V>::value)
@@ -178,10 +207,11 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
     if (fy_node_is_alias(node)) return std::unexpected("YAML aliases are not supported");
     const auto tag = node_tag(node);
     if constexpr (!(traits::renamed_traits<V>::value || annotated_traits<V>::value || ranged_traits<V>::value || dispatcher_traits<V>::value
-                    || traits::optional_traits<V>::value || tagged_traits<V>::value)) {
+                    || traits::optional_traits<V>::value || tagged_traits<V>::value || traits::variant_traits<V>::value)) {
         if (!tag_consumed && !tag.empty() && tag != "!") {
             bool compatible = false;
-            if constexpr (std::same_as<V, std::string>) compatible = tag == "tag:yaml.org,2002:str";
+            if constexpr (std::same_as<V, std::nullptr_t> || std::same_as<V, std::monostate>) compatible = tag == "tag:yaml.org,2002:null";
+            else if constexpr (std::same_as<V, std::string>) compatible = tag == "tag:yaml.org,2002:str";
             else if constexpr (std::same_as<V, bool>) compatible = tag == "tag:yaml.org,2002:bool";
             else if constexpr (std::is_integral_v<V>) compatible = tag == "tag:yaml.org,2002:int";
             else if constexpr (std::is_floating_point_v<V>) compatible = tag == "tag:yaml.org,2002:float" || tag == "tag:yaml.org,2002:int";
@@ -197,10 +227,6 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
         traits::renamed_traits<V>::value || annotated_traits<V>::value || ranged_traits<V>::value || dispatcher_traits<V>::value
         || tagged_traits<V>::value
     ) {
-        if constexpr (tagged_traits<V>::value) {
-            if (tag.empty() || tag.starts_with('!')) value.tag.assign(tag);
-            else value.tag = "!<" + std::string(tag) + ">";
-        }
         auto result = read(
             value.storage(),
             node,
@@ -209,6 +235,12 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
             item_comment_consumed || annotated_traits<V>::value,
             tag_consumed || tagged_traits<V>::value
         );
+        if constexpr (tagged_traits<V>::value) {
+            if (result) {
+                if (tag.empty() || tag.starts_with('!')) value.tag.assign(tag);
+                else value.tag = "!<" + std::string(tag) + ">";
+            }
+        }
         if constexpr (ranged_traits<V>::value)
             if (result) value.fix_range();
         if constexpr (dispatcher_traits<V>::value)
@@ -233,8 +265,71 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
             }
             if (tag == "tag:yaml.org,2002:null") return std::unexpected("invalid explicit YAML null");
         }
-        if (!value) value.emplace();
-        return read(*value, node, opts, formatter, item_comment_consumed, tag_consumed);
+        auto candidate = value;
+        if (!candidate) candidate.emplace();
+        if (auto result = read(*candidate, node, opts, formatter, item_comment_consumed, tag_consumed); !result) return result;
+        value = std::move(candidate);
+        return {};
+    } else if constexpr (traits::variant_traits<V>::value) {
+        bool null_value    = false;
+        bool string_scalar = false;
+        enum class scalar_kind { other, boolean, integer, floating };
+        scalar_kind kind = scalar_kind::other;
+        if (fy_node_get_type(node) == FYNT_SCALAR) {
+            auto text = scalar(node);
+            if (!text) return std::unexpected(text.error());
+            null_value    = is_null(node, *text);
+            string_scalar = tag == "tag:yaml.org,2002:str" || (tag.empty() && fy_node_get_style(node) != FYNS_PLAIN);
+            if (!null_value && tag == "tag:yaml.org,2002:null") return std::unexpected("invalid explicit YAML null");
+            if (!string_scalar) {
+                const bool implicit = tag.empty() || tag.starts_with('!') || tag_consumed;
+                if (tag == "tag:yaml.org,2002:bool"
+                    || (implicit
+                        && (*text == "true" || *text == "True" || *text == "TRUE" || *text == "false" || *text == "False" || *text == "FALSE")))
+                    kind = scalar_kind::boolean;
+                else if (tag == "tag:yaml.org,2002:int" || (implicit && (parse_number<std::intmax_t>(*text) || parse_number<std::uintmax_t>(*text))))
+                    kind = scalar_kind::integer;
+                else if (tag == "tag:yaml.org,2002:float" || (implicit && parse_number<double>(*text))) kind = scalar_kind::floating;
+            }
+        }
+        if (null_value && traits::variant_traits<V>::has_monostate) {
+            traits::set_monostate(value);
+            return {};
+        }
+        std::expected<void, std::string> status  = std::unexpected("no variant alternative matched");
+        auto                             attempt = [&]<std::size_t I>(bool strict) {
+            using Alternative = std::variant_alternative_t<I, V>;
+            if (status) return;
+            if (null_value && !null_variant_alternative<Alternative>()) return;
+            if (string_scalar && numeric_variant_alternative<Alternative>()) return;
+            if (kind != scalar_kind::other && string_variant_alternative<Alternative>()) return;
+            if (strict) {
+                if constexpr (std::same_as<Alternative, bool>) {
+                    if (kind != scalar_kind::boolean) return;
+                } else if constexpr (std::is_integral_v<Alternative>) {
+                    if (kind != scalar_kind::integer) return;
+                } else if constexpr (std::is_floating_point_v<Alternative>) {
+                    if (kind != scalar_kind::floating) return;
+                } else return;
+            }
+            Alternative candidate{};
+            if (read(candidate, node, opts, formatter, item_comment_consumed, tag_consumed)) {
+                value.template emplace<I>(std::move(candidate));
+                status = {};
+            }
+        };
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            (attempt.template operator()<I>(true), ...);
+            (attempt.template operator()<I>(false), ...);
+        }(std::make_index_sequence<std::variant_size_v<V>>{});
+        return status;
+    } else if constexpr (std::same_as<V, std::nullptr_t> || std::same_as<V, std::monostate>) {
+        auto text = scalar(node);
+        if (!text) return std::unexpected(text.error());
+        if (!is_null(node, *text)) return std::unexpected("expected YAML null");
+        if constexpr (std::same_as<V, std::nullptr_t>) value = nullptr;
+        else value = {};
+        return {};
     } else if constexpr (std::same_as<V, std::string>) {
         auto text = scalar(node);
         if (!text) return std::unexpected(text.error());
@@ -278,36 +373,38 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
         return {};
     } else if constexpr (traits::sequence_traits<V>::value || traits::vector_bool_traits<V>::value || traits::tuple_traits<V>::value) {
         if (fy_node_get_type(node) != FYNT_SEQUENCE) return std::unexpected("expected a YAML sequence");
-        void*       iter  = nullptr;
-        std::size_t index = 0;
+        V           candidate = value;
+        void*       iter      = nullptr;
+        std::size_t index     = 0;
         while (auto* item = fy_node_sequence_iterate(node, &iter)) {
             std::expected<void, std::string> result;
             if constexpr (traits::vector_bool_traits<V>::value) {
                 bool element{};
                 result = read(element, item, opts, formatter);
                 if (result) {
-                    if (index < value.size()) value[index] = element;
-                    else value.push_back(element);
+                    if (index < candidate.size()) candidate[index] = element;
+                    else candidate.push_back(element);
                 }
             } else if constexpr (traits::sequence_traits<V>::value) {
                 if constexpr (traits::sequence_traits<V>::dynamic) {
-                    if (index == value.size()) value.emplace_back();
-                } else if (index >= value.size()) return std::unexpected("YAML sequence is too long");
-                result = read(value[index], item, opts, formatter);
+                    if (index == candidate.size()) candidate.emplace_back();
+                } else if (index >= candidate.size()) return std::unexpected("YAML sequence is too long");
+                result = read(candidate[index], item, opts, formatter);
             } else {
                 if (index >= std::tuple_size_v<V>) return std::unexpected("YAML sequence is too long");
                 [&]<std::size_t... I>(std::index_sequence<I...>) {
-                    ((index == I ? static_cast<void>(result = read(std::get<I>(value), item, opts, formatter)) : void()), ...);
+                    ((index == I ? static_cast<void>(result = read(std::get<I>(candidate), item, opts, formatter)) : void()), ...);
                 }(std::make_index_sequence<std::tuple_size_v<V>>{});
             }
             if (!result) return result;
             ++index;
         }
-        if constexpr (traits::vector_bool_traits<V>::value || (traits::sequence_traits<V>::value && requires { value.resize(index); }))
-            value.resize(index);
+        if constexpr (traits::vector_bool_traits<V>::value || (traits::sequence_traits<V>::value && requires { candidate.resize(index); }))
+            candidate.resize(index);
         else if constexpr (traits::sequence_traits<V>::value) {
-            if (index != value.size()) return std::unexpected("YAML sequence is too short");
+            if (index != candidate.size()) return std::unexpected("YAML sequence is too short");
         } else if (index != std::tuple_size_v<V>) return std::unexpected("YAML sequence is too short");
+        value = std::move(candidate);
         return {};
     } else if constexpr (traits::map_traits<V>::value || (std::is_aggregate_v<V> && std::is_class_v<V>)) {
         if (fy_node_get_type(node) != FYNT_MAPPING) return std::unexpected("expected a YAML mapping");
@@ -323,7 +420,12 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
             }
         }();
         if (!names) return std::unexpected(names.error());
-        if constexpr (traits::map_traits<V>::value) value.clear();
+        std::optional<V> staged;
+        if constexpr (traits::map_traits<V>::value) {
+            if constexpr (requires { value.key_comp(); }) staged.emplace(value.key_comp(), value.get_allocator());
+            else staged.emplace(0, value.hash_function(), value.key_eq(), value.get_allocator());
+        }
+        std::expected<void, std::string> errors;
         while (auto* pair = fy_node_mapping_iterate(node, &iter)) {
             const bool first_pair = first;
             first                 = false;
@@ -335,17 +437,19 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
             auto name = scalar(key);
             if (!name) return std::unexpected(name.error());
             if (!seen.emplace(*name).second) return std::unexpected("duplicate YAML mapping key");
-            auto* child      = fy_node_pair_value(pair);
-            bool  null_value = false;
+            auto* child        = fy_node_pair_value(pair);
+            bool  null_value   = false;
+            bool  invalid_null = false;
             if (child && fy_node_get_type(child) == FYNT_SCALAR) {
                 auto text = scalar(child);
                 if (!text) return std::unexpected(text.error());
-                null_value = is_null(child, *text);
-                if (!null_value && node_tag(child) == "tag:yaml.org,2002:null") return std::unexpected("invalid explicit YAML null");
+                null_value   = is_null(child, *text);
+                invalid_null = !null_value && node_tag(child) == "tag:yaml.org,2002:null";
             }
             if constexpr (traits::map_traits<V>::value) {
-                if (null_value) continue;
-                auto [it, inserted] = value.try_emplace(std::string(*name));
+                if (invalid_null) return std::unexpected("invalid explicit YAML null");
+                if (null_value && !traits::variant_traits<typename V::mapped_type>::has_monostate) continue;
+                auto [it, inserted] = staged->try_emplace(std::string(*name));
                 if (!inserted) return std::unexpected("duplicate YAML mapping key");
                 if (auto result = read(it->second, child, opts, formatter); !result) return result;
             } else {
@@ -360,8 +464,9 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
                             if (*name != (*names)[I]) return;
                             matched     = true;
                             auto& field = *aggregate::pointer_at<I>(fields);
-                            if (!null_value || is_optional_field<decltype(field)>()) present.emplace(*name);
-                            if (null_value) reset_optional(field);
+                            if (!null_value || accepts_absent<decltype(field)>()) present.emplace(*name);
+                            if (invalid_null) result = std::unexpected("invalid explicit YAML null");
+                            else if (null_value) reset_absent(field);
                             else result = read(field, child, opts, formatter);
                             auto* parent = fy_node_get_parent(node);
                             auto* inherited =
@@ -387,26 +492,24 @@ read(T& value, fy_node* node, const deserialization_options& opts, F& formatter,
                         }(),
                         ...);
                 }(std::make_index_sequence<count>{});
-                if (!matched && opts.check_unknown_fields) return std::unexpected("unknown YAML field: " + std::string(*name));
-                if (!result) return result;
+                if (!matched && opts.check_unknown_fields) traits::append_error(errors, "unknown YAML field: " + std::string(*name));
+                if (!matched && invalid_null) traits::append_error(errors, "invalid explicit YAML null in field: " + std::string(*name));
+                if (!result) traits::append_error(errors, "field '" + std::string(*name) + "': " + result.error());
             }
         }
         if constexpr (!traits::map_traits<V>::value) {
-            constexpr auto                   count  = aggregate::count<V>();
-            auto                             fields = aggregate::fields(value);
-            std::expected<void, std::string> missing_status;
+            constexpr auto count  = aggregate::count<V>();
+            auto           fields = aggregate::fields(value);
             [&]<std::size_t... I>(std::index_sequence<I...>) {
                 (([&] {
                      if (present.contains((*names)[I])) return;
-                     if constexpr (is_optional_field<decltype(*aggregate::pointer_at<I>(fields))>())
-                         reset_optional(*aggregate::pointer_at<I>(fields));
-                     else if (opts.check_missing_fields && missing_status) missing_status = std::unexpected("missing field: " + (*names)[I]);
+                     if constexpr (accepts_absent<decltype(*aggregate::pointer_at<I>(fields))>()) reset_absent(*aggregate::pointer_at<I>(fields));
+                     else if (opts.check_missing_fields) traits::append_error(errors, "missing field: " + (*names)[I]);
                  }()),
                  ...);
             }(std::make_index_sequence<count>{});
-            if (!missing_status) return missing_status;
-        }
-        return {};
+        } else value = std::move(*staged);
+        return errors;
     } else {
         static_assert(!sizeof(V), "This type is not supported by YAML reflection");
     }

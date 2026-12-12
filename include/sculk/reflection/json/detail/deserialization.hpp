@@ -32,6 +32,7 @@ using reflection::detail::adapters::renamed_traits;
 using reflection::detail::adapters::sequence_traits;
 using reflection::detail::adapters::tuple_traits;
 using reflection::detail::adapters::unique_field_names;
+using reflection::detail::adapters::variant_traits;
 using reflection::detail::adapters::vector_bool_traits;
 
 inline std::unexpected<std::string> json_error(simdjson::error_code error) { return std::unexpected(std::string(simdjson::error_message(error))); }
@@ -117,16 +118,29 @@ template <typename T, typename Input, typename F>
 std::expected<void, std::string> read_value(T& target, Input& input, const deserialization_options& opts, F& formatter);
 
 template <typename T>
-consteval bool is_optional_field() {
+consteval bool accepts_absent() {
     using V = std::remove_cvref_t<T>;
-    if constexpr (renamed_traits<V>::value) return is_optional_field<typename V::value_type>();
-    else return optional_traits<V>::value;
+    if constexpr (renamed_traits<V>::value) return accepts_absent<typename V::value_type>();
+    else return optional_traits<V>::value || variant_traits<V>::has_monostate;
 }
 template <typename T>
-void reset_optional(T& target) {
+void reset_absent(T& target) {
     using V = std::remove_cvref_t<T>;
-    if constexpr (renamed_traits<V>::value) reset_optional(target.storage());
+    if constexpr (renamed_traits<V>::value) reset_absent(target.storage());
     else if constexpr (optional_traits<V>::value) target.reset();
+    else if constexpr (variant_traits<V>::has_monostate) reflection::detail::adapters::set_monostate(target);
+}
+
+template <typename T, typename F>
+std::expected<void, std::string> read_fragment(T& target, std::string_view text, const deserialization_options& opts, F& formatter) {
+    simdjson::padded_string padded(text);
+    if (!padded.data()) return std::unexpected("failed to allocate JSON input buffer");
+    simdjson::ondemand::parser   parser;
+    simdjson::ondemand::document document;
+    if (auto error = parser.iterate(padded).get(document)) return json_error(error);
+    if (auto result = read_value(target, document, opts, formatter); !result) return result;
+    if (!document.at_end()) return std::unexpected("trailing content after JSON value");
+    return {};
 }
 
 template <std::size_t I, typename Fields, typename F>
@@ -141,9 +155,13 @@ void read_object_field(
     bool is_null{};
     if (auto error = field.value().is_null().get(is_null)) status = json_error(error);
     else if (is_null) {
-        reset_optional(*aggregate::pointer_at<I>(fields));
-        if constexpr (!is_optional_field<decltype(*aggregate::pointer_at<I>(fields))>()) seen = false;
-    } else status = read_value(*aggregate::pointer_at<I>(fields), field.value(), opts, formatter);
+        reset_absent(*aggregate::pointer_at<I>(fields));
+        if constexpr (!accepts_absent<decltype(*aggregate::pointer_at<I>(fields))>()) seen = false;
+    } else {
+        std::string_view raw;
+        if (auto raw_error = field.value().raw_json().get(raw)) status = json_error(raw_error);
+        else status = read_fragment(*aggregate::pointer_at<I>(fields), raw, opts, formatter);
+    }
 }
 
 template <std::size_t I, typename Fields, typename Names>
@@ -155,8 +173,8 @@ void check_missing_field(
     const deserialization_options&    opts
 ) {
     if (seen) return;
-    if constexpr (is_optional_field<decltype(*aggregate::pointer_at<I>(fields))>()) reset_optional(*aggregate::pointer_at<I>(fields));
-    else if (opts.check_missing_fields && status) status = std::unexpected("missing field: " + names[I]);
+    if constexpr (accepts_absent<decltype(*aggregate::pointer_at<I>(fields))>()) reset_absent(*aggregate::pointer_at<I>(fields));
+    else if (opts.check_missing_fields) reflection::detail::adapters::append_error(status, "missing field: " + names[I]);
 }
 
 template <typename T, typename Input>
@@ -182,8 +200,52 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
             target.reset();
             return {};
         }
-        if (!target) target.emplace();
-        return read_value(*target, input, opts, formatter);
+        auto candidate = target;
+        if (!candidate) candidate.emplace();
+        if (auto result = read_value(*candidate, input, opts, formatter); !result) return result;
+        target = std::move(candidate);
+        return {};
+    } else if constexpr (variant_traits<V>::value) {
+        simdjson::ondemand::json_type type;
+        if (auto error = input.type().get(type)) return json_error(error);
+        std::string_view raw;
+        if (auto error = input.raw_json().get(raw)) return json_error(error);
+        if (type == simdjson::ondemand::json_type::null && variant_traits<V>::has_monostate) {
+            bool                         valid{};
+            simdjson::padded_string      padded(raw);
+            simdjson::ondemand::parser   parser;
+            simdjson::ondemand::document document;
+            if (auto error = parser.iterate(padded).get(document)) return json_error(error);
+            if (auto error = document.is_null().get(valid)) return json_error(error);
+            if (!valid) return std::unexpected("invalid JSON null");
+            reflection::detail::adapters::set_monostate(target);
+            return {};
+        }
+        const bool                       floating = raw.find_first_of(".eE") != std::string_view::npos;
+        std::expected<void, std::string> status   = std::unexpected("no variant alternative matched");
+        auto                             attempt  = [&]<std::size_t I>(bool strict) {
+            using Alternative = std::variant_alternative_t<I, V>;
+            if (status) return;
+            if (strict) {
+                if constexpr (std::same_as<Alternative, bool>) {
+                    if (type != simdjson::ondemand::json_type::boolean) return;
+                } else if constexpr (std::is_floating_point_v<Alternative>) {
+                    if (type != simdjson::ondemand::json_type::number || !floating) return;
+                } else if constexpr (std::is_integral_v<Alternative>) {
+                    if (type != simdjson::ondemand::json_type::number || floating) return;
+                } else return;
+            }
+            Alternative candidate{};
+            if (read_fragment(candidate, raw, opts, formatter)) {
+                target.template emplace<I>(std::move(candidate));
+                status = {};
+            }
+        };
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            (attempt.template operator()<I>(true), ...);
+            (attempt.template operator()<I>(false), ...);
+        }(std::make_index_sequence<std::variant_size_v<V>>{});
+        return status;
     } else if constexpr (std::same_as<V, bool>) {
         if (auto error = input.get_bool().get(target)) return json_error(error);
         return {};
@@ -192,19 +254,21 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
     } else if constexpr (std::is_floating_point_v<V>) {
         double number{};
         if (auto error = input.get_double().get(number)) return json_error(error);
-        target = static_cast<V>(number);
-        if (!std::isfinite(number) || !std::isfinite(target)) return std::unexpected("number is outside the target type's range");
+        const auto candidate = static_cast<V>(number);
+        if (!std::isfinite(number) || !std::isfinite(candidate)) return std::unexpected("number is outside the target type's range");
+        target = candidate;
         return {};
     } else if constexpr (std::same_as<V, std::string>) {
         std::string_view text;
         if (auto error = input.get_string().get(text)) return json_error(error);
         target.assign(text);
         return {};
-    } else if constexpr (std::same_as<V, std::nullptr_t>) {
+    } else if constexpr (std::same_as<V, std::nullptr_t> || std::same_as<V, std::monostate>) {
         bool is_null{};
         if (auto error = input.is_null().get(is_null)) return json_error(error);
         if (!is_null) return std::unexpected("expected null");
-        target = nullptr;
+        if constexpr (std::same_as<V, std::nullptr_t>) target = nullptr;
+        else target = {};
         return {};
     } else if constexpr (std::is_enum_v<V>) {
         simdjson::ondemand::json_type type;
@@ -224,7 +288,8 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
     } else if constexpr (sequence_traits<V>::value || vector_bool_traits<V>::value || tuple_traits<V>::value) {
         simdjson::ondemand::array array;
         if (auto error = input.get_array().get(array)) return json_error(error);
-        std::size_t index = 0;
+        V           candidate = target;
+        std::size_t index     = 0;
         for (auto item_result : array) {
             simdjson::ondemand::value item;
             if (auto error = std::move(item_result).get(item)) return json_error(error);
@@ -233,32 +298,33 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
                 bool value{};
                 status = read_value(value, item, opts, formatter);
                 if (status) {
-                    if (index < target.size()) target[index] = value;
-                    else target.push_back(value);
+                    if (index < candidate.size()) candidate[index] = value;
+                    else candidate.push_back(value);
                 }
             } else if constexpr (sequence_traits<V>::value) {
                 if constexpr (sequence_traits<V>::dynamic) {
-                    if (index == target.size()) target.emplace_back();
-                } else if (index == target.size()) {
+                    if (index == candidate.size()) candidate.emplace_back();
+                } else if (index == candidate.size()) {
                     return std::unexpected("array is too long");
                 }
-                status = read_value(target[index], item, opts, formatter);
+                status = read_value(candidate[index], item, opts, formatter);
             } else {
                 if (index >= std::tuple_size_v<V>) return std::unexpected("array is too long");
                 [&]<std::size_t... I>(std::index_sequence<I...>) {
-                    ((index == I ? static_cast<void>(status = read_value(std::get<I>(target), item, opts, formatter)) : void()), ...);
+                    ((index == I ? static_cast<void>(status = read_value(std::get<I>(candidate), item, opts, formatter)) : void()), ...);
                 }(std::make_index_sequence<std::tuple_size_v<V>>{});
             }
             if (!status) return status;
             ++index;
         }
-        if constexpr (vector_bool_traits<V>::value || (sequence_traits<V>::value && requires { target.resize(index); })) {
-            target.resize(index);
+        if constexpr (vector_bool_traits<V>::value || (sequence_traits<V>::value && requires { candidate.resize(index); })) {
+            candidate.resize(index);
         } else if constexpr (sequence_traits<V>::value) {
-            if (index != target.size()) return std::unexpected("array is too short");
+            if (index != candidate.size()) return std::unexpected("array is too short");
         } else if constexpr (tuple_traits<V>::value) {
             if (index != std::tuple_size_v<V>) return std::unexpected("array is too short");
         }
+        target = std::move(candidate);
         return {};
     } else if constexpr (map_traits<V>::value) {
         simdjson::ondemand::object object;
@@ -276,7 +342,7 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
             if (!names.emplace(key).second) return std::unexpected("duplicate map key");
             bool is_null{};
             if (auto error = field.value().is_null().get(is_null)) return json_error(error);
-            if (is_null) continue;
+            if (is_null && !variant_traits<typename V::mapped_type>::has_monostate) continue;
             auto [position, inserted] = result.try_emplace(std::string(key));
             if (!inserted) return std::unexpected("duplicate map key");
             if (auto status = read_value(position->second, field.value(), opts, formatter); !status) return status;
@@ -292,6 +358,7 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
         static_assert(unique_field_names<V>(std::make_index_sequence<count>{}), "JSON reflection fields must have distinct names");
         auto names = reflection::detail::adapters::formatted_field_names<V>(formatter, std::make_index_sequence<count>{});
         if (!names) return std::unexpected(names.error());
+        std::expected<void, std::string> errors;
         for (auto field_result : object) {
             simdjson::ondemand::field field;
             if (auto error = std::move(field_result).get(field)) return json_error(error);
@@ -306,16 +373,15 @@ std::expected<void, std::string> read_value(T& target, Input& input, const deser
                  ...);
             }(std::make_index_sequence<count>{});
             if (!matched) {
-                if (opts.check_unknown_fields) return std::unexpected("unknown object field: " + std::string(key));
                 if (auto result = validate_ignored(field.value()); !result) return result;
+                if (opts.check_unknown_fields) reflection::detail::adapters::append_error(errors, "unknown object field: " + std::string(key));
             }
-            if (!status) return status;
+            if (!status) reflection::detail::adapters::append_error(errors, "field '" + std::string(key) + "': " + status.error());
         }
-        std::expected<void, std::string> missing_status;
         [&]<std::size_t... I>(std::index_sequence<I...>) {
-            (check_missing_field<I>(fields, *names, seen[I], missing_status, opts), ...);
+            (check_missing_field<I>(fields, *names, seen[I], errors, opts), ...);
         }(std::make_index_sequence<count>{});
-        return missing_status;
+        return errors;
     } else {
         static_assert(!sizeof(V), "This type is not supported by JSON reflection");
     }

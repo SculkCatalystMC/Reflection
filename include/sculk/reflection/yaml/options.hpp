@@ -31,7 +31,7 @@ struct deserialization_options {
     bool ignore_comments = false;
     /// @brief Reject unknown fields in reflected objects.
     bool check_unknown_fields = false;
-    /// @brief Reject missing non-optional fields.
+    /// @brief Report missing fields except optionals and variants containing std::monostate.
     bool check_missing_fields = false;
     /// @brief Match enum names case-sensitively.
     bool enum_cast_case_sensitive = false;

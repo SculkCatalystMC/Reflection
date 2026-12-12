@@ -138,6 +138,23 @@ struct Two {
     int first{};
     int second{};
 };
+struct JsoncErrorAggregation {
+    int                                              first{11};
+    int                                              second{22};
+    int                                              third{33};
+    std::variant<std::monostate, int>                choice{7};
+    std::variant<std::optional<int>, std::monostate> nullable{4};
+};
+struct JsoncNestedErrors {
+    Two                  nested{1, 2};
+    std::tuple<int, int> pair{3, 4};
+    int                  last{5};
+};
+struct JsoncWrapperErrors {
+    r::annotated<int, "original"> annotated{4};
+    r::dispatcher<int, Listener>  dispatched{5};
+    int                           last{6};
+};
 struct JsoncSortNested {
     int zz{2};
     int aa{1};
@@ -631,6 +648,103 @@ void errors() {
     CHECK(std::format("{}", renamed) == "hello");
 }
 
+void aggregate_errors_and_monostate() {
+    using J = sculk::jsonc::ordered_jsonc;
+    JsoncErrorAggregation value;
+    auto                  input = J::parse_full(R"({"first":"bad","second":100,"third":"bad","choice":null})");
+    CHECK(input);
+    if (!input) return;
+    auto result = j::deserialize(value, *input);
+    CHECK(!result);
+    if (!result) {
+        CHECK(result.error().find("first") != std::string::npos);
+        CHECK(result.error().find("third") != std::string::npos);
+    }
+    CHECK(value.first == 11 && value.second == 100 && value.third == 33);
+    auto strict_input = J::parse_full(R"({"first":"bad","second":100,"third":"bad","unknown":1})");
+    CHECK(strict_input);
+    j::deserialization_options strict;
+    strict.check_unknown_fields = true;
+    if (strict_input) {
+        auto strict_errors = j::deserialize(value, *strict_input, strict);
+        CHECK(
+            !strict_errors && strict_errors.error().find("first") != std::string::npos && strict_errors.error().find("third") != std::string::npos
+            && strict_errors.error().find("unknown") != std::string::npos
+        );
+    }
+    CHECK(std::holds_alternative<std::monostate>(value.choice));
+    CHECK(std::holds_alternative<std::monostate>(value.nullable));
+    value.choice = 9;
+    auto missing = J::parse_full("{}");
+    CHECK(missing);
+    if (!missing) return;
+    CHECK(j::deserialize(value, *missing));
+    CHECK(std::holds_alternative<std::monostate>(value.choice));
+    auto output = j::serialize(value);
+    CHECK(output);
+    if (output) {
+        auto present = output->contains("choice");
+        CHECK(present && !*present);
+    }
+    JsoncNestedErrors nested;
+    auto              bad_nested = J::parse_full(R"({"nested":{"first":"bad","second":8},"pair":[10,"bad"],"last":9})");
+    CHECK(bad_nested);
+    if (bad_nested) {
+        auto nested_result = j::deserialize(nested, *bad_nested);
+        CHECK(!nested_result);
+        if (!nested_result) {
+            CHECK(nested_result.error().find("nested") != std::string::npos);
+            CHECK(nested_result.error().find("pair") != std::string::npos);
+        }
+        JsoncWrapperErrors wrappers;
+        auto               bad_wrappers = J::parse_full(R"({ /* changed */ "annotated": "bad", "dispatched": "bad", "last": 7 })");
+        CHECK(bad_wrappers);
+        if (bad_wrappers) {
+            CHECK(!j::deserialize(wrappers, *bad_wrappers));
+            CHECK(*wrappers.annotated == 4 && wrappers.annotated.get_comments() == std::vector<std::string>{"original"});
+            CHECK(*wrappers.dispatched == 5 && wrappers.dispatched.listener().calls == 0 && wrappers.last == 7);
+        }
+        CHECK(nested.nested.first == 1 && nested.nested.second == 8);
+        CHECK((nested.pair == std::tuple{3, 4}));
+        CHECK(nested.last == 9);
+    }
+    std::variant<std::optional<int>, std::monostate> variant{12};
+    auto                                             null = J::parse_full("null");
+    CHECK(null && j::deserialize(variant, *null) && std::holds_alternative<std::monostate>(variant));
+    std::variant<int, int> repeated;
+    auto                   four = J::parse_full("4");
+    CHECK(four && j::deserialize(repeated, *four) && repeated.index() == 0);
+    std::map<std::string, std::variant<std::monostate, int>> entries;
+    auto                                                     map_input = J::parse_full(R"({"empty":null,"number":3})");
+    CHECK(map_input && j::deserialize(entries, *map_input));
+    CHECK(entries.contains("empty") && std::holds_alternative<std::monostate>(entries.at("empty")));
+    j::serialization_options keep;
+    keep.keep_null  = true;
+    auto map_output = j::serialize(entries, keep);
+    CHECK(map_output && map_output->contains("empty") && *map_output->contains("empty"));
+
+    const std::filesystem::path path = "reflection-errors-test.jsonc";
+    CHECK(r::file_utils::write_file(path, R"({"first":"bad","second":100,"third":"bad"})"));
+    JsoncErrorAggregation file_value;
+    auto                  file_result = j::load_file(file_value, path);
+    CHECK(!file_result);
+    CHECK(file_value.first == 11 && file_value.second == 100 && file_value.third == 33);
+    auto rewritten = r::file_utils::read_file(path);
+    CHECK(rewritten && *rewritten);
+    if (rewritten && *rewritten) {
+        auto parsed = J::parse_full(**rewritten);
+        CHECK(parsed);
+        if (parsed) {
+            JsoncErrorAggregation loaded;
+            CHECK(j::deserialize(loaded, *parsed));
+            CHECK(loaded.first == 11 && loaded.second == 100 && loaded.third == 33);
+        }
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    CHECK(!ec);
+}
+
 void utility_tests() {
     CHECK(r::string_utils::to_snake_case("HTTPServerName") == "http-server-name");
     CHECK(r::string_utils::to_pascal_case("hello-world") == "HelloWorld");
@@ -932,6 +1046,7 @@ int test_jsonc() {
     merge_integration<false, true>();
     merge_integration<false, false>();
     errors();
+    aggregate_errors_and_monostate();
     utility_tests();
     aggregate_tests();
     enum_tests();

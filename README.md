@@ -51,7 +51,7 @@ set(REFLECTION_ENABLE_YAML ON CACHE BOOL "")
 
 FetchContent_Declare(
     reflection
-    GIT_REPOSITORY https://github.com/DivanadiumPentaoxide/JSONC-Reflection.git
+    GIT_REPOSITORY https://github.com/SculkCatalystMC/cpp-reflection.git
     GIT_TAG main # Pin a commit or release for reproducible builds.
 )
 FetchContent_MakeAvailable(reflection)
@@ -113,8 +113,8 @@ int main() {
 sort object keys recursively. JSON rejects comments, trailing commas, trailing
 content, invalid UTF-8 and non-finite numbers. Unknown fields are ignored by
 default; `deserialization_options::check_unknown_fields` rejects them. Missing
-or null optional fields are reset; other missing or null fields retain their
-current values. Null object keys are omitted by default; set
+or null optional fields are reset, and variants with `std::monostate` select it;
+other missing or null fields retain their current values. Null object keys are omitted by default; set
 `serialization_options::keep_null` to include them.
 
 Each format has separate `serialization_options` and `deserialization_options`.
@@ -126,8 +126,8 @@ same creation and rewrite policies as JSONC; their `always_rewrite` default can
 replace invalid input. The simpler load overload only reads the file.
 
 The adapter supports primitives, strings, enums, aggregates, `renamed`,
-`vector`, `array`, `optional`, string-keyed maps, tuples and pairs. It does not
-currently support `annotated`, `ranged`, `dispatcher` or `variant`.
+`vector`, `array`, `optional`, `variant`, string-keyed maps, tuples and pairs.
+It does not currently support `annotated`, `ranged` or `dispatcher`.
 
 ## JSON with Comments
 
@@ -174,7 +174,7 @@ current values. Set it to `never_rewrite` when loading must not modify the file.
 Include `<sculk/reflection/yaml/reflection.hpp>` and use `yaml::parse<T>`,
 `yaml::deserialize`, `yaml::serialize`, `yaml::load_file`, or `yaml::save_file`.
 The adapter supports aggregates, `renamed`, `annotated`, `ranged`, `dispatcher`,
-enums, primitives, strings, optional values, vectors, arrays, tuples, pairs,
+enums, primitives, strings, optional and variant values, vectors, arrays, tuples, pairs,
 and string-keyed maps.
 
 ```cpp
@@ -226,6 +226,22 @@ Numeric input supports decimal, hexadecimal, octal and binary integers, digit
 separators, signed decimal floating-point values, and `.inf` and `.nan`.
 
 ## Reflection and errors
+
+All three formats support `std::variant` with default-constructible alternatives.
+They prefer an alternative matching the input's scalar type before trying the
+remaining alternatives in declaration order. YAML also respects quoted strings
+and explicit tags. No type discriminator is written, so ambiguous alternatives
+may not round-trip to the original index. A `std::monostate` alternative takes
+precedence for null and missing fields; null object entries are omitted unless
+`keep_null` is enabled.
+
+On field conversion errors, reflected objects collect diagnostics and continue
+with other fields. Failed scalar and container fields retain their original
+values; successful fields, including fields inside nested objects, are updated.
+Malformed input can stop parsing. JSON and YAML copy existing optional and
+sequence/tuple values to preserve them on failure; these values must therefore
+be copy-constructible and move-assignable. JSONC has the same requirement for
+tuple values.
 
 All three formats accept a custom field-name formatter in their conversion and
 file APIs. It receives a `std::string_view` and returns a string; it is applied

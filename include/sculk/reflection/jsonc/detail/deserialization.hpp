@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #pragma once
-#include "sculk/reflection/detail/aggregate.hpp"
+#include "sculk/reflection/detail/adapters.hpp"
 #include "sculk/reflection/jsonc/detail/concepts.hpp"
 #include "sculk/reflection/jsonc/options.hpp"
 #include <expected>
@@ -16,12 +16,11 @@
 namespace sculk::reflection::jsonc::detail {
 
 template <typename T>
-consteval bool is_optional_field() {
+consteval bool accepts_absent() {
     using V = std::remove_cvref_t<T>;
-    if constexpr (concepts::is_optional<V>) return true;
-    else if constexpr (concepts::is_renamed<V> || concepts::is_annotated<V> || concepts::is_dispatcher<V>)
-        return is_optional_field<decltype(*std::declval<V&>())>();
-    else return false;
+    if constexpr (concepts::is_renamed<V> || concepts::is_annotated<V> || concepts::is_dispatcher<V>)
+        return accepts_absent<decltype(*std::declval<V&>())>();
+    else return concepts::is_optional<V> || reflection::detail::adapters::variant_traits<V>::has_monostate;
 }
 
 template <typename T, bool O, bool A>
@@ -71,7 +70,11 @@ template <typename T, bool O, bool A, typename F>
 std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>& j, const deserialization_options& opts, F& formatter) {
     using V = std::remove_cvref_t<T>;
     using J = basic_jsonc<O, A>;
-    if constexpr (std::same_as<V, bool>) {
+    if constexpr (std::same_as<V, std::monostate>) {
+        if (!j.is_null()) return std::unexpected("expected null");
+        t = {};
+        return {};
+    } else if constexpr (std::same_as<V, bool>) {
         if (!j.is_boolean()) { return std::unexpected(std::format("expected boolean, got {}", j.type_name())); }
         auto value = j.template get<bool>();
         if (!value) { return std::unexpected(value.error().message()); }
@@ -206,8 +209,10 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
         return {};
     } else if constexpr (concepts::is_variant<V>) {
         std::expected<void, std::string> status  = std::unexpected("no variant alternative matched");
-        auto                             attempt = [&]<typename Alternative>(bool strict) {
+        auto                             attempt = [&]<std::size_t Index>(bool strict) {
+            using Alternative = std::variant_alternative_t<Index, V>;
             if (status) { return; }
+            if (j.is_null() && reflection::detail::adapters::variant_traits<V>::has_monostate && !std::same_as<Alternative, std::monostate>) return;
             if (strict) {
                 if constexpr (!std::is_arithmetic_v<Alternative>) {
                     return;
@@ -222,14 +227,14 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
             Alternative value{};
             auto        result = deserialize_value(value, j, opts, formatter);
             if (result) {
-                t      = std::move(value);
+                t.template emplace<Index>(std::move(value));
                 status = {};
             }
         };
-        [&]<typename... Ts>(std::type_identity<std::variant<Ts...>>) {
-            (attempt.template operator()<Ts>(true), ...);
-            (attempt.template operator()<Ts>(false), ...);
-        }(std::type_identity<V>{});
+        [&]<std::size_t... Indices>(std::index_sequence<Indices...>) {
+            (attempt.template operator()<Indices>(true), ...);
+            (attempt.template operator()<Indices>(false), ...);
+        }(std::make_index_sequence<std::variant_size_v<V>>{});
         return status;
     } else if constexpr (concepts::is_string_convertible<V>) {
         auto value = j.template get<std::string>();
@@ -238,6 +243,7 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
         return {};
     } else if constexpr (concepts::is_tuple_like<V>) {
         if (!j.is_array() || j.size() != std::tuple_size_v<V>) { return std::unexpected("array size does not match tuple"); }
+        V                                candidate = t;
         std::expected<void, std::string> status;
         std::size_t                      index = 0;
         std::apply(
@@ -256,8 +262,9 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
                     }(),
                     ...);
             },
-            t
+            candidate
         );
+        if (status) t = std::move(candidate);
         return status;
     } else if constexpr (concepts::is_array_like<V>) {
         if (!j.is_array()) { return std::unexpected(std::format("expected array, got {}", j.type_name())); }
@@ -282,7 +289,7 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
         if (!items) { return std::unexpected(items.error().message()); }
         V result{};
         for (const auto& [key, entry] : *items) {
-            if (entry.is_null()) continue;
+            if (entry.is_null() && !reflection::detail::adapters::variant_traits<typename V::mapped_type>::has_monostate) continue;
             auto converted = string_to_type<typename V::key_type>(key, opts.enum_cast_case_sensitive);
             if (!converted) { return std::unexpected(std::format("invalid map key '{}'", key)); }
             typename V::mapped_type value{};
@@ -299,48 +306,53 @@ std::expected<void, std::string> deserialize_value(T& t, const basic_jsonc<O, A>
         std::expected<void, std::string> status;
         std::unordered_set<std::string>  names;
         ::sculk::reflection::detail::aggregate::for_each_field_with_name(t, [&](std::string_view key, auto& field) {
-            if (!status) { return; }
             std::string name(std::invoke(formatter, key));
             if constexpr (traits::is_renamed_v<std::remove_cvref_t<decltype(field)>>) { name = field.view(); }
             if (!names.insert(name).second) {
-                status = std::unexpected(std::format("duplicate field name '{}'", name));
+                reflection::detail::adapters::append_error(status, std::format("duplicate field name '{}'", name));
                 return;
             }
             auto contains = j.contains(name);
             if (!contains) {
-                status = std::unexpected(contains.error().message());
+                reflection::detail::adapters::append_error(status, contains.error().message());
                 return;
             }
             if (!*contains) {
-                if constexpr (is_optional_field<decltype(field)>()) {
-                    status = deserialize_value(field, J(nullptr), opts, formatter);
+                if constexpr (accepts_absent<decltype(field)>()) {
+                    if (auto result = deserialize_value(field, J(nullptr), opts, formatter); !result)
+                        reflection::detail::adapters::append_error(status, std::format("field '{}': {}", name, result.error()));
                 } else if (opts.check_missing_fields) {
-                    status = std::unexpected(std::format("missing field '{}'", name));
+                    reflection::detail::adapters::append_error(status, std::format("missing field '{}'", name));
                 }
                 return;
             }
             auto entry = j[name];
             if (!entry) {
-                status = std::unexpected(entry.error().message());
+                reflection::detail::adapters::append_error(status, entry.error().message());
                 return;
             }
-            if (entry->get().is_null() && !is_optional_field<decltype(field)>()) {
-                if (opts.check_missing_fields) status = std::unexpected(std::format("missing field '{}'", name));
+            if (entry->get().is_null() && !accepts_absent<decltype(field)>()) {
+                if (opts.check_missing_fields) reflection::detail::adapters::append_error(status, std::format("missing field '{}'", name));
                 return;
             }
             auto result = deserialize_value(field, entry->get(), opts, formatter);
             if (!result) {
-                status = std::unexpected(std::format("field '{}': {}", name, result.error()));
+                reflection::detail::adapters::append_error(status, std::format("field '{}': {}", name, result.error()));
                 return;
             }
-            if constexpr (A) { status = apply_key_comments(field, j, name); }
+            if constexpr (A) {
+                if (auto comments = apply_key_comments(field, j, name); !comments) {
+                    reflection::detail::adapters::append_error(status, std::format("field '{}': {}", name, comments.error()));
+                    return;
+                }
+            }
         });
-        if (status && opts.check_unknown_fields) {
+        if (opts.check_unknown_fields) {
             auto items = j.items();
             if (!items) return std::unexpected(items.error().message());
             for (const auto& [key, entry] : *items) {
                 (void)entry;
-                if (!names.contains(key)) return std::unexpected(std::format("unknown field '{}'", key));
+                if (!names.contains(key)) reflection::detail::adapters::append_error(status, std::format("unknown field '{}'", key));
             }
         }
         return status;

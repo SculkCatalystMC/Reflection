@@ -52,19 +52,20 @@ template <typename T>
 struct tagged_traits<tagged<T>> : std::true_type {};
 
 template <typename T>
-consteval bool is_optional_field() {
+consteval bool accepts_absent() {
     using V = std::remove_cvref_t<T>;
     if constexpr (traits::renamed_traits<V>::value || annotated_traits<V>::value || dispatcher_traits<V>::value || tagged_traits<V>::value)
-        return is_optional_field<decltype(std::declval<V&>().storage())>();
-    else return traits::optional_traits<V>::value;
+        return accepts_absent<decltype(std::declval<V&>().storage())>();
+    else return traits::optional_traits<V>::value || traits::variant_traits<V>::has_monostate;
 }
 
 template <typename T>
-void reset_optional(T& value) {
+void reset_absent(T& value) {
     using V = std::remove_cvref_t<T>;
     if constexpr (traits::renamed_traits<V>::value || annotated_traits<V>::value || dispatcher_traits<V>::value || tagged_traits<V>::value)
-        reset_optional(value.storage());
+        reset_absent(value.storage());
     else if constexpr (traits::optional_traits<V>::value) value.reset();
+    else if constexpr (traits::variant_traits<V>::has_monostate) traits::set_monostate(value);
 }
 
 template <typename T>
@@ -73,7 +74,9 @@ bool is_null_field(const T& value) {
     if constexpr (traits::renamed_traits<V>::value || annotated_traits<V>::value || dispatcher_traits<V>::value || tagged_traits<V>::value)
         return is_null_field(value.storage());
     else if constexpr (traits::optional_traits<V>::value) return !value || is_null_field(*value);
-    else return std::same_as<V, std::nullptr_t>;
+    else if constexpr (traits::variant_traits<V>::value)
+        return !value.valueless_by_exception() && std::visit([](const auto& item) { return is_null_field(item); }, value);
+    else return std::same_as<V, std::nullptr_t> || std::same_as<V, std::monostate>;
 }
 
 using document_ptr = std::unique_ptr<fy_document, decltype(&fy_document_destroy)>;

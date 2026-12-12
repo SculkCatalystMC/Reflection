@@ -53,6 +53,7 @@ if(REFLECTION_ENABLE_JSON)
     function(reflection_fetch_simdjson)
         set(BUILD_SHARED_LIBS OFF)
         set(BUILD_TESTING OFF)
+        set(CMAKE_CXX_CLANG_TIDY "")
         set(SIMDJSON_INSTALL ON)
         set(SIMDJSON_DEVELOPER_MODE OFF)
         set(SIMDJSON_BUILD_TOOLS OFF)
@@ -64,6 +65,7 @@ if(REFLECTION_ENABLE_JSON)
     endfunction()
 
     reflection_fetch_simdjson()
+    target_include_directories(simdjson SYSTEM INTERFACE $<BUILD_INTERFACE:${simdjson_SOURCE_DIR}/include>)
     get_target_property(reflection_simdjson_type simdjson::simdjson TYPE)
 
     if(NOT reflection_simdjson_type STREQUAL "STATIC_LIBRARY")
@@ -139,7 +141,7 @@ if(REFLECTION_ENABLE_JSONC)
     FetchContent_Declare(
         libjsonc
         GIT_REPOSITORY https://github.com/SculkCatalystMC/libjsonc.git
-        GIT_TAG 0a89aeea2b89307beb24266901d98c3007be5a41
+        GIT_TAG v2.0.0
     )
 
     function(reflection_fetch_libjsonc)
@@ -170,6 +172,7 @@ if(REFLECTION_ENABLE_JSONC)
 endif()
 
 if(REFLECTION_BUILD_TESTS)
+    include(CTest)
     enable_testing()
     add_executable(reflection_tests test/main.cpp)
 

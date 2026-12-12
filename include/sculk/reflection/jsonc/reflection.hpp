@@ -58,11 +58,15 @@ template <bool SortKeys = false, bool AllowComments = true, typename T>
  * @tparam AllowComments Whether the document supports comments, deduced when possible.
  * @tparam T Destination type.
  * @tparam F Callable that formats aggregate field names.
- * @param t Destination; it may be partially modified on failure.
+ * @param t Destination. Failed fields retain their values while other fields,
+ * including fields of nested objects, continue to be processed.
  * @param j Input JSONC document.
  * @param formatter Field-name formatter.
  * @param opts Deserialization options.
- * @return Success, or a diagnostic for a conversion failure.
+ * @return Success, or diagnostics for conversion failures.
+ * @note Missing and null variant fields select std::monostate when available.
+ * Tuple values must be copy-constructible and move-assignable; variant
+ * alternatives must be default-constructible.
  */
 template <bool SortKeys, bool AllowComments = true, typename T, concepts::is_key_formatter F>
 [[nodiscard]] std::expected<void, std::string>

@@ -24,14 +24,17 @@ namespace sculk::reflection::yaml {
 /**
  * @brief Deserialize one UTF-8 YAML document into an existing value.
  * @tparam T Supported reflected or container type.
- * @param value Destination, which may be partially modified on failure. Missing
- * non-optional fields retain their previous values, missing optionals are reset,
- * and existing vector elements are reused.
+ * @param value Destination. Invalid fields retain their values; other fields
+ * continue to be processed, including fields of nested objects. Missing optionals
+ * are reset, missing variants with std::monostate select it, and existing vector
+ * elements are reused.
  * @param input Complete YAML text.
- * @return Success, or a parsing or conversion diagnostic.
+ * @return Success, or parsing or conversion diagnostics.
  * @note Unknown fields are ignored by default. Ordinary value types cannot
  * represent cyclic aliases; use yaml::document for graphs and yaml::tagged<T>
- * for custom tags. Allocation and listener exceptions propagate.
+ * for custom tags. Optionals, sequences and tuples must be copy-constructible
+ * and move-assignable; variant alternatives must be default-constructible.
+ * Allocation and listener exceptions propagate.
  */
 template <typename T, reflection::detail::adapters::key_formatter F>
 [[nodiscard]] std::expected<void, std::string>

@@ -19,7 +19,9 @@ template <bool O, bool A, typename T, typename F>
 std::expected<basic_jsonc<O, A>, std::string> serialize_value(const T& t, const serialization_options& opts, F& formatter) {
     using J = basic_jsonc<O, A>;
     using V = std::remove_cvref_t<T>;
-    if constexpr (reflection::concepts::is_arithmetic<V>) {
+    if constexpr (std::same_as<V, std::monostate>) {
+        return J(nullptr);
+    } else if constexpr (reflection::concepts::is_arithmetic<V>) {
         if constexpr (std::is_floating_point_v<V>) {
             if (!std::isfinite(t)) { return std::unexpected("non-finite numbers cannot be serialized"); }
         }

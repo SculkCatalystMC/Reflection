@@ -77,6 +77,11 @@ std::expected<node_ptr, std::string> write(
     } else if constexpr (traits::optional_traits<V>::value) {
         if (value) return write(doc, *value, opts, formatter);
         return write(doc, nullptr, opts, formatter);
+    } else if constexpr (traits::variant_traits<V>::value) {
+        if (value.valueless_by_exception()) return std::unexpected("variant has no value");
+        return std::visit([&](const auto& item) { return write(doc, item, opts, formatter, attach_comments, comment_container); }, value);
+    } else if constexpr (std::same_as<V, std::monostate>) {
+        return write(doc, nullptr, opts, formatter, attach_comments, comment_container);
     } else if constexpr (traits::sequence_traits<V>::value || traits::vector_bool_traits<V>::value || traits::tuple_traits<V>::value) {
         node_ptr result(comment_container ? fy_node_build_from_string(doc, "[]", 2) : fy_node_create_sequence(doc), fy_node_free);
         if (!result) return std::unexpected("cannot allocate YAML sequence");
@@ -149,7 +154,7 @@ std::expected<node_ptr, std::string> write(
     } else {
         std::string text;
         bool        quoted = false;
-        if constexpr (std::same_as<V, std::nullptr_t>) text = "null";
+        if constexpr (std::same_as<V, std::nullptr_t> || std::same_as<V, std::monostate>) text = "null";
         else if constexpr (std::same_as<V, bool>) text = value ? "true" : "false";
         else if constexpr (std::same_as<V, std::string>) {
             if (!valid_utf8(value)) return std::unexpected("YAML string contains invalid UTF-8");

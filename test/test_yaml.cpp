@@ -30,6 +30,30 @@ struct YamlPolicies {
     int                number{42};
     std::optional<int> optional{7};
 };
+struct YamlErrorAggregation {
+    int                                                                              first{11};
+    std::vector<int>                                                                 items{3, 4};
+    int                                                                              last{33};
+    std::variant<std::optional<int>, std::monostate, bool, int, double, std::string> choice{7};
+};
+struct YamlNestedErrors {
+    struct Inner {
+        int first{1};
+        int second{2};
+    } nested;
+    std::tuple<int, int> pair{3, 4};
+    int                  last{5};
+};
+struct YamlListener {
+    int  calls{};
+    void call(int) { ++calls; }
+};
+struct YamlWrapperErrors {
+    r::annotated<int, "original">    annotated{4};
+    r::dispatcher<int, YamlListener> dispatched{5};
+    y::tagged<int>                   tagged{"!old", 6};
+    int                              last{7};
+};
 struct YamlTaggedValues {
     y::tagged<int>              count;
     y::tagged<std::vector<int>> ports;
@@ -80,6 +104,74 @@ struct YamlContainers {
 };
 
 int test_yaml() {
+    YamlErrorAggregation errors;
+    auto                 error_result = y::deserialize(errors, "first: bad\nitems: [1, bad]\nlast: 99\nchoice: null\n");
+    if (error_result || error_result.error().find("first") == std::string::npos || error_result.error().find("items") == std::string::npos
+        || errors.first != 11 || errors.items != std::vector<int>{3, 4} || errors.last != 99
+        || !std::holds_alternative<std::monostate>(errors.choice))
+        return 101;
+    y::deserialization_options strict_errors;
+    strict_errors.check_unknown_fields = true;
+    auto strict_error_result           = y::deserialize(errors, "first: !!null bad\nunknown: 1\nitems: [1, bad]\nlast: 101\n", strict_errors);
+    if (strict_error_result || strict_error_result.error().find("first") == std::string::npos
+        || strict_error_result.error().find("unknown") == std::string::npos || strict_error_result.error().find("items") == std::string::npos
+        || errors.last != 101)
+        return 116;
+    if (!y::deserialize(errors, "choice: 2.5\n") || !std::holds_alternative<double>(errors.choice)) return 102;
+    if (!y::deserialize(errors, "choice: 2\n") || !std::holds_alternative<int>(errors.choice)) return 103;
+    if (!y::deserialize(errors, "choice: \"2\"\n") || !std::holds_alternative<std::string>(errors.choice)) return 104;
+    if (!y::deserialize(errors, "{}") || !std::holds_alternative<std::monostate>(errors.choice)) return 105;
+    auto empty_variant = y::serialize(errors);
+    if (!empty_variant || empty_variant->find("choice") != std::string::npos) return 106;
+    y::serialization_options variant_keep;
+    variant_keep.keep_null = true;
+    auto kept_variant      = y::serialize(errors, variant_keep);
+    if (!kept_variant || kept_variant->find("choice: null") == std::string::npos) {
+        std::cerr << (kept_variant ? *kept_variant : kept_variant.error()) << '\n';
+        return 107;
+    }
+    YamlNestedErrors nested_errors;
+    auto             nested_result = y::deserialize(nested_errors, "nested: {first: bad, second: 8}\npair: [10, bad]\nlast: 9\n");
+    if (nested_result || nested_result.error().find("nested") == std::string::npos || nested_result.error().find("pair") == std::string::npos
+        || nested_errors.nested.first != 1 || nested_errors.nested.second != 8 || nested_errors.pair != std::tuple{3, 4} || nested_errors.last != 9)
+        return 108;
+    using Mixed           = std::variant<std::string, double, int, bool, std::monostate>;
+    auto integer_variant  = y::parse<Mixed>("3");
+    auto floating_variant = y::parse<Mixed>("3.5");
+    auto boolean_variant  = y::parse<Mixed>("true");
+    auto null_variant     = y::parse<Mixed>("null");
+    auto string_variant   = y::parse<Mixed>("\"3\"");
+    auto tagged_variant   = y::parse<Mixed>("!!str 3");
+    auto explicit_float   = y::parse<Mixed>("!!float 3");
+    auto integer_to_float = y::parse<std::variant<std::string, double>>("3");
+    if (!integer_variant || !std::holds_alternative<int>(*integer_variant) || !floating_variant || !std::holds_alternative<double>(*floating_variant)
+        || !boolean_variant || !std::holds_alternative<bool>(*boolean_variant) || !null_variant
+        || !std::holds_alternative<std::monostate>(*null_variant) || !string_variant || !std::holds_alternative<std::string>(*string_variant)
+        || !tagged_variant || !std::holds_alternative<std::string>(*tagged_variant) || !explicit_float
+        || !std::holds_alternative<double>(*explicit_float) || !integer_to_float || !std::holds_alternative<double>(*integer_to_float))
+        return 109;
+    auto array_variant = y::parse<std::vector<Mixed>>("[null, 1, \"1\"]");
+    auto map_variant   = y::parse<std::map<std::string, Mixed>>("{empty: null, number: 3}");
+    if (!array_variant || array_variant->size() != 3 || !std::holds_alternative<std::monostate>((*array_variant)[0]) || !map_variant
+        || !map_variant->contains("empty") || !std::holds_alternative<std::monostate>(map_variant->at("empty")))
+        return 110;
+    auto map_kept = y::serialize(*map_variant, variant_keep);
+    if (!map_kept || map_kept->find("empty: null") == std::string::npos) return 111;
+    y::deserialization_options missing_strict;
+    missing_strict.check_missing_fields = true;
+    YamlErrorAggregation strict_value;
+    auto                 strict_result = y::deserialize(strict_value, "{first: 1, items: [], last: 2}", missing_strict);
+    if (!strict_result || !std::holds_alternative<std::monostate>(strict_value.choice)) return 112;
+    if (y::parse<std::variant<int, std::string>>("null")) return 113;
+    YamlWrapperErrors wrappers;
+    auto              wrapper_result = y::deserialize(wrappers, "# changed\nannotated: bad\ndispatched: bad\ntagged: !new bad\nlast: 8\n");
+    if (wrapper_result || *wrappers.annotated != 4 || wrappers.annotated.get_comments() != std::vector<std::string>{"original"}
+        || *wrappers.dispatched != 5 || wrappers.dispatched.listener().calls != 0 || wrappers.tagged.value != 6 || wrappers.tagged.tag != "!old"
+        || wrappers.last != 8)
+        return 114;
+    auto repeated      = y::parse<std::variant<int, int>>("4");
+    auto repeated_null = y::parse<std::variant<std::monostate, std::monostate>>("null");
+    if (!repeated || repeated->index() != 0 || !repeated_null || repeated_null->index() != 0) return 115;
     YamlItem                 item;
     y::serialization_options keep_null;
     keep_null.keep_null = true;
@@ -348,6 +440,16 @@ int test_yaml() {
     file_formatted.nested.clear();
     load_policy_ok = load_policy_ok && y::load_file(file_formatted, path, formatter).has_value() && file_formatted.nested.size() == 1
                   && file_formatted.nested[0].item_count == 3;
+    load_policy_ok = load_policy_ok && r::file_utils::write_file(path, "# original\nfirst: bad\nitems: [1, bad]\nlast: 99\n").has_value();
+    YamlErrorAggregation rewritten_value;
+    auto                 conversion_error = y::load_file(rewritten_value, path, y::load_options{});
+    auto                 rewritten_text   = r::file_utils::read_file(path);
+    auto rewritten_data = rewritten_text && *rewritten_text ? y::parse<YamlErrorAggregation>(**rewritten_text)
+                                                            : std::expected<YamlErrorAggregation, std::string>(std::unexpected("read failed"));
+    load_policy_ok      = load_policy_ok && !conversion_error && conversion_error.error().find("first") != std::string::npos
+                       && conversion_error.error().find("items") != std::string::npos && rewritten_data && rewritten_data->first == 11
+                       && rewritten_data->items == std::vector<int>{3, 4} && rewritten_data->last == 99
+                       && (**rewritten_text).find("# original") != std::string::npos;
     std::filesystem::remove(path, ec);
     if (!load_policy_ok || ec) return 66;
     for (const std::string& text : {

@@ -43,7 +43,7 @@ set(REFLECTION_ENABLE_YAML ON CACHE BOOL "")
 
 FetchContent_Declare(
     reflection
-    GIT_REPOSITORY https://github.com/DivanadiumPentaoxide/JSONC-Reflection.git
+    GIT_REPOSITORY https://github.com/SculkCatalystMC/cpp-reflection.git
     GIT_TAG main # 为保证构建可复现，建议固定提交或发布版本。
 )
 FetchContent_MakeAvailable(reflection)
@@ -99,7 +99,7 @@ int main() {
 `serialize<true>` 和 `save_file<true>` 可递归排序对象键。JSON 拒绝注释、尾逗号、尾随内容、
 无效 UTF-8 和非有限数。默认忽略未知字段，可通过
 `deserialization_options::check_unknown_fields` 开启严格检查。缺失或为 null 的 optional
-字段会重置，其他字段保留原值；默认省略值为 null 的对象键，可通过
+字段会重置，包含 `std::monostate` 的 variant 选择该类型，其他字段保留原值；默认省略值为 null 的对象键，可通过
 `serialization_options::keep_null` 保留。
 
 各格式分别提供 `serialization_options` 和 `deserialization_options`。JSON 默认使用数字
@@ -109,7 +109,7 @@ int main() {
 策略；默认 `always_rewrite` 可能替换无效输入。不传该选项的简单加载接口只读文件。
 
 该适配层支持基础类型、字符串、枚举、聚合类型、`renamed`、`vector`、`array`、`optional`、
-字符串键映射、tuple 和 pair。目前不支持 `annotated`、`ranged`、`dispatcher` 或 `variant`。
+`variant`、字符串键映射、tuple 和 pair。目前不支持 `annotated`、`ranged` 或 `dispatcher`。
 
 ## JSON with Comments
 
@@ -153,7 +153,7 @@ int main() {
 包含 `<sculk/reflection/yaml/reflection.hpp>`，使用 `yaml::parse<T>`、
 `yaml::deserialize`、`yaml::serialize`、`yaml::load_file` 或 `yaml::save_file`。
 适配层支持聚合类型、`renamed`、`annotated`、`ranged`、`dispatcher`、枚举、基础类型、
-字符串、optional、vector、array、tuple、pair 和字符串键映射。
+字符串、optional、variant、vector、array、tuple、pair 和字符串键映射。
 
 ```cpp
 #include <sculk/reflection/yaml/reflection.hpp>
@@ -197,6 +197,16 @@ YAML 输入解析别名和合并键，支持与目标类型兼容的标准标量
 数字分隔符、带符号十进制浮点数以及 `.inf`、`.nan`。
 
 ## 反射与错误处理
+
+三种格式均支持备选类型可默认构造的 `std::variant`。反序列化时优先选择与输入标量类型
+匹配的备选类型，再按声明顺序尝试其他类型；YAML 同时考虑引号和显式标签。输出不包含类型
+标记，因此有歧义的备选类型不保证回读后索引不变。包含 `std::monostate` 时，null 和缺失
+字段优先匹配该类型；默认省略 null 对象键，开启 `keep_null` 可保留。
+
+字段转换失败时，反射对象会收集错误并继续处理其他字段。失败的标量和容器字段保留原值，
+成功的字段（包括嵌套对象中的字段）会更新；输入语法错误可能中断解析。JSON 和 YAML 为
+保留失败前的值，会复制已有 optional、序列和 tuple，因此这些值需要可复制构造和移动赋值；
+JSONC 的 tuple 也有相同要求。
 
 三种格式的转换与文件接口都允许传入自定义字段名格式化器：接收 `std::string_view`，
 返回字符串，递归作用于反射字段，但不改变映射键；`renamed` 使用显式指定的名称。

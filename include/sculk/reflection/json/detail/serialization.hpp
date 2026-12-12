@@ -41,7 +41,9 @@ bool is_null_field(const T& value) {
     using V = std::remove_cvref_t<T>;
     if constexpr (renamed_traits<V>::value) return is_null_field(value.storage());
     else if constexpr (optional_traits<V>::value) return !value || is_null_field(*value);
-    else return std::same_as<V, std::nullptr_t>;
+    else if constexpr (reflection::detail::adapters::variant_traits<V>::value)
+        return !value.valueless_by_exception() && std::visit([](const auto& item) { return is_null_field(item); }, value);
+    else return std::same_as<V, std::nullptr_t> || std::same_as<V, std::monostate>;
 }
 
 template <bool SortKeys, typename T, typename F>
@@ -53,7 +55,10 @@ write_value(simdjson::builder::string_builder& builder, const T& value, const se
     } else if constexpr (optional_traits<V>::value) {
         if (value) return write_value<SortKeys>(builder, *value, opts, formatter);
         builder.append_null();
-    } else if constexpr (std::same_as<V, std::nullptr_t>) {
+    } else if constexpr (reflection::detail::adapters::variant_traits<V>::value) {
+        if (value.valueless_by_exception()) return std::unexpected("variant has no value");
+        return std::visit([&](const auto& item) { return write_value<SortKeys>(builder, item, opts, formatter); }, value);
+    } else if constexpr (std::same_as<V, std::nullptr_t> || std::same_as<V, std::monostate>) {
         builder.append_null();
     } else if constexpr (std::same_as<V, bool>) {
         builder.append_raw(value ? "true" : "false");

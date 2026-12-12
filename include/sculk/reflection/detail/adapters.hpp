@@ -23,11 +23,36 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace sculk::reflection::detail::adapters {
 
 namespace aggregate = ::sculk::reflection::detail::aggregate::detail;
+
+template <typename T>
+struct variant_traits {
+    static constexpr bool value         = false;
+    static constexpr bool has_monostate = false;
+};
+template <typename... T>
+struct variant_traits<std::variant<T...>> {
+    static constexpr bool value         = true;
+    static constexpr bool has_monostate = (std::same_as<T, std::monostate> || ...);
+};
+
+template <std::size_t I = 0, typename... T>
+void set_monostate(std::variant<T...>& value) {
+    if constexpr (I < sizeof...(T)) {
+        if constexpr (std::same_as<std::variant_alternative_t<I, std::variant<T...>>, std::monostate>) value.template emplace<I>();
+        else set_monostate<I + 1>(value);
+    }
+}
+
+inline void append_error(std::expected<void, std::string>& status, std::string error) {
+    if (status) status = std::unexpected(std::move(error));
+    else status.error().append("\n").append(error);
+}
 
 template <typename F>
 concept key_formatter = requires(F& formatter, std::string_view name) {

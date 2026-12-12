@@ -24,13 +24,16 @@ namespace sculk::reflection::json {
 /**
  * @brief Deserialize a complete strict JSON document into an existing value.
  * @tparam T Supported reflected or container type.
- * @param value Destination; it may be partially modified on failure. Existing
- * vector elements are reused. Omitted non-optional fields retain their values;
- * omitted optional fields are reset.
+ * @param value Destination. Invalid fields retain their values; other fields
+ * continue to be processed, including fields of nested objects. Existing vector
+ * elements are reused. Missing optionals are reset and missing variants with
+ * std::monostate select that alternative.
  * @param input Complete UTF-8 JSON text.
- * @return Success, or a diagnostic for invalid input or conversion failure.
+ * @return Success, or diagnostics for invalid input or conversion failures.
  * @note Trailing content, invalid UTF-8 and non-finite
- * numbers are rejected. Allocation exceptions propagate.
+ * numbers are rejected. Optionals, sequences and tuples must be copy-constructible
+ * and move-assignable to retain their previous contents on failure. Variant
+ * alternatives must be default-constructible. Allocation exceptions propagate.
  */
 template <typename T, reflection::detail::adapters::key_formatter F>
 [[nodiscard]] std::expected<void, std::string>

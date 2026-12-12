@@ -47,6 +47,20 @@ struct JsonPolicies {
     int                number{42};
     std::optional<int> optional{7};
 };
+struct JsonErrorAggregation {
+    int                                                                              first{11};
+    std::vector<int>                                                                 items{3, 4};
+    int                                                                              last{33};
+    std::variant<std::optional<int>, std::monostate, bool, int, double, std::string> choice{7};
+};
+struct JsonNestedErrors {
+    struct Inner {
+        int first{1};
+        int second{2};
+    } nested;
+    std::tuple<int, int> pair{3, 4};
+    int                  last{5};
+};
 struct JsonFormattedChild {
     int                           item_count{3};
     r::renamed<int, "fixed-name"> fixed{4};
@@ -100,6 +114,62 @@ struct JsonOrderingKeys {
 };
 
 int test_json() {
+    JsonErrorAggregation errors;
+    auto                 error_result = j::deserialize(errors, R"({"first":"bad","items":[1,"bad"],"last":99,"choice":null})");
+    if (error_result || error_result.error().find("first") == std::string::npos || error_result.error().find("items") == std::string::npos
+        || errors.first != 11 || errors.items != std::vector<int>{3, 4} || errors.last != 99
+        || !std::holds_alternative<std::monostate>(errors.choice))
+        return 101;
+    j::deserialization_options strict_errors;
+    strict_errors.check_unknown_fields = true;
+    auto strict_error_result           = j::deserialize(errors, R"({"first":"bad","unknown":1,"items":[1,"bad"],"last":101})", strict_errors);
+    if (strict_error_result || strict_error_result.error().find("first") == std::string::npos
+        || strict_error_result.error().find("unknown") == std::string::npos || strict_error_result.error().find("items") == std::string::npos
+        || errors.last != 101)
+        return 116;
+    if (!j::deserialize(errors, R"({"choice":2.5})") || !std::holds_alternative<double>(errors.choice)) return 102;
+    if (!j::deserialize(errors, R"({"choice":2})") || !std::holds_alternative<int>(errors.choice)) return 103;
+    if (!j::deserialize(errors, R"({"choice":"text"})") || !std::holds_alternative<std::string>(errors.choice)) return 104;
+    if (!j::deserialize(errors, "{}") || !std::holds_alternative<std::monostate>(errors.choice)) return 105;
+    auto empty_variant = j::serialize(errors);
+    if (!empty_variant || empty_variant->find("choice") != std::string::npos) return 106;
+    j::serialization_options variant_keep;
+    variant_keep.keep_null = true;
+    auto kept_variant      = j::serialize(errors, variant_keep);
+    if (!kept_variant || kept_variant->find(R"("choice":null)") == std::string::npos) return 107;
+    JsonNestedErrors nested_errors;
+    auto             nested_result = j::deserialize(nested_errors, R"({"nested":{"first":"bad","second":8},"pair":[10,"bad"],"last":9})");
+    if (nested_result || nested_result.error().find("nested") == std::string::npos || nested_result.error().find("pair") == std::string::npos
+        || nested_errors.nested.first != 1 || nested_errors.nested.second != 8 || nested_errors.pair != std::tuple{3, 4} || nested_errors.last != 9)
+        return 108;
+    using Mixed           = std::variant<std::string, double, int, bool, std::monostate>;
+    auto integer_variant  = j::parse<Mixed>("3");
+    auto floating_variant = j::parse<Mixed>("3.5");
+    auto boolean_variant  = j::parse<Mixed>("true");
+    auto null_variant     = j::parse<Mixed>("null");
+    auto string_variant   = j::parse<Mixed>(R"("3")");
+    if (!integer_variant || !std::holds_alternative<int>(*integer_variant) || !floating_variant || !std::holds_alternative<double>(*floating_variant)
+        || !boolean_variant || !std::holds_alternative<bool>(*boolean_variant) || !null_variant
+        || !std::holds_alternative<std::monostate>(*null_variant) || !string_variant || !std::holds_alternative<std::string>(*string_variant))
+        return 109;
+    auto array_variant = j::parse<std::vector<Mixed>>(R"([null,1,"1"])");
+    auto map_variant   = j::parse<std::map<std::string, Mixed>>(R"({"empty":null,"number":3})");
+    if (!array_variant || array_variant->size() != 3 || !std::holds_alternative<std::monostate>((*array_variant)[0]) || !map_variant
+        || !map_variant->contains("empty") || !std::holds_alternative<std::monostate>(map_variant->at("empty")))
+        return 110;
+    auto map_kept = j::serialize(*map_variant, variant_keep);
+    if (!map_kept || map_kept->find(R"("empty":null)") == std::string::npos) return 111;
+    j::deserialization_options missing_strict;
+    missing_strict.check_missing_fields = true;
+    Mixed                only_null      = 3;
+    JsonErrorAggregation strict_value;
+    auto                 strict_result = j::deserialize(strict_value, R"({"first":1,"items":[],"last":2})", missing_strict);
+    if (!strict_result || !std::holds_alternative<std::monostate>(strict_value.choice)) return 112;
+    if (j::deserialize(only_null, "[1,]") || j::deserialize(errors, R"({"first":{"bad":[1,]},"last":12})")) return 113;
+    auto repeated      = j::parse<std::variant<int, int>>("4");
+    auto repeated_null = j::parse<std::variant<std::monostate, std::monostate>>("null");
+    if (!repeated || repeated->index() != 0 || !repeated_null || repeated_null->index() != 0 || j::parse<Mixed>("1 true") || j::parse<Mixed>("truex"))
+        return 115;
     JsonParent original{};
     auto       encoded = j::serialize(original);
     if (!encoded) {
@@ -363,6 +433,15 @@ int test_json() {
     file_formatted.nested.clear();
     file_ok = file_ok && j::load_file(file_formatted, path, formatter).has_value() && file_formatted.nested.size() == 1
            && file_formatted.nested[0].item_count == 3;
+    file_ok = file_ok && r::file_utils::write_file(path, R"({"first":"bad","items":[1,"bad"],"last":99})").has_value();
+    JsonErrorAggregation rewritten_value;
+    auto                 conversion_error = j::load_file(rewritten_value, path, j::load_options{});
+    auto                 rewritten_text   = r::file_utils::read_file(path);
+    auto rewritten_data = rewritten_text && *rewritten_text ? j::parse<JsonErrorAggregation>(**rewritten_text)
+                                                            : std::expected<JsonErrorAggregation, std::string>(std::unexpected("read failed"));
+    file_ok             = file_ok && !conversion_error && conversion_error.error().find("first") != std::string::npos
+                       && conversion_error.error().find("items") != std::string::npos && rewritten_data && rewritten_data->first == 11
+                       && rewritten_data->items == std::vector<int>{3, 4} && rewritten_data->last == 99;
     std::filesystem::remove(path, ec);
     if (ec || !file_ok) return 62;
     auto flags      = j::serialize(static_cast<JsonPermission>(3));
